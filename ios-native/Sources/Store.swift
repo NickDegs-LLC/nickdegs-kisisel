@@ -98,6 +98,9 @@ struct Profile: Codable {
     var premium: Bool? = false
     var ultra: Bool? = false
     var pro: Bool? = false   // 05.11.2026: Move Log Pro (tek seferlik)
+    var admin: Bool? = false             // 23.11.2026: TamSurum — admin her şeyi açık görür
+    var video_uretilen: Int? = nil       // 23.11.2026: ilk video hediye sayacı (sunucu, kalıcı)
+    var ucretsiz_kesim: Double? = nil    // 23.11.2026: uygulamanın ücretsize geçtiği an (epoch sn)
 }
 struct Announcement: Identifiable { var title: String; var body: String; var url: String; var ts: Int; var id: Int { ts } }
 struct ActivitySummary: Codable, Identifiable, Hashable { var date: String; var summary: String; var videoId: String? = nil; var from: Double? = nil; var to: Double? = nil; var id: String { date } }
@@ -563,11 +566,17 @@ enum DavetLink {
         await MainActor.run { self.pro = true; UserDefaults.standard.set(true, forKey: "nd_pro") }
         return true
     }
+    /// 23.11.2026: telefonda bir video bitti → sunucudaki hediye sayacı (videolar sunucuya yüklenmiyor)
+    func videoUretildiBildir() async {
+        if AppEnv.demo { return }
+        _ = try? await req("/api/video/uretildi", method: "POST", body: [String: String]())
+    }
     func profile() async -> Profile? {
         if AppEnv.demo { return Profile(username: "me", name: Demo.user, avatar: Avatar()) }
         let p = try? dec().decode(Profile.self, from: await req("/api/profile"))
         // 05.11: Pro durumunun tek doğrusu sunucu (iade/hesap değişimi dahil)
-        if let p { await MainActor.run { self.pro = p.pro ?? false; UserDefaults.standard.set(self.pro, forKey: "nd_pro") } }
+        if let p { await MainActor.run { self.pro = p.pro ?? false; UserDefaults.standard.set(self.pro, forKey: "nd_pro")
+                                          TamSurum.shared.profil(p) } }
         return p }
     // 03.11.2026: syncPremium() KALDIRILDI — Move Log tamamen ücretsiz, abonelik/IAP yok;
     // sunucu /api/profile herkese premium=true döner, istemcide premium kapısı kalmadı.

@@ -38,6 +38,8 @@ struct ProfileView: View {
     @State private var showAddFriend = false
     @State private var showHandle = false
     @State private var showFeedback = false
+    @State private var showTam = false   // 23.11: tam sürüm (inceleyici satın almayı her zaman Profil'de bulur)
+    @ObservedObject private var tam = TamSurum.shared
     @State private var showDelete = false
     @State private var showRename = false
     @State private var newName = ""
@@ -334,7 +336,21 @@ struct ProfileView: View {
                             }.padding(14).contentShape(Rectangle())
                         }.buttonStyle(.plain).glassPanel(18)
 
-                        // 10.11.2026: "Destek ol" bağış satırı KALDIRILDI (Barış) — uygulamada satın alma yok.
+                        // 23.11.2026: TAM SÜRÜM — herkese görünür (inceleyici satın almayı her zaman bulabilsin)
+                        Button { showTam = true } label: {
+                            HStack(spacing: 12) {
+                                Text("🏍️").font(.system(size: 26))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(L("Tam sürüm","Full version")).font(.system(size: 16, weight: .semibold))
+                                    Text(tam.satinAlindi ? L("Aktif — teşekkürler!","Active — thank you!")
+                                         : tam.tam ? L("Erken kullanıcı — sana ücretsiz","Early rider — free for you")
+                                         : L("İlk video hediye, sonrası tek seferlik","First video free, then a one-time purchase"))
+                                        .font(.caption2).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                            }.padding(14).contentShape(Rectangle())
+                        }.buttonStyle(.plain).glassPanel(18)
 
                         Button(L("Çıkış","Sign out")) { store.logout() }
                             .buttonStyle(.glassy).padding(.top, 8).tint(.red)
@@ -352,6 +368,7 @@ struct ProfileView: View {
             if AppEnv.demo {
                 try? await Task.sleep(for: .milliseconds(450))
                 if AppEnv.screen == "avatar" { showAvatar = true }
+                if AppEnv.screen == "tam" { showTam = true }   // 23.11: IAP inceleme görüntüsü
             }
         }
         .onChange(of: store.davetYenile) { _, _ in
@@ -360,6 +377,7 @@ struct ProfileView: View {
         .sheet(isPresented: $showAvatar) { AvatarSheet(onDone: { Task { prof = await store.profile() } }) }
         .sheet(isPresented: $showHandle) { HandleSheet(current: prof?.handle ?? "", onDone: { Task { prof = await store.profile() } }) }
         .sheet(isPresented: $showFeedback) { FeedbackSheet() }
+        .sheet(isPresented: $showTam) { TamSurumSheet() }
         // 16.09: canlı telsiz daveti + PTT meşgul polling'i TELSİZ sekmesine taşındı.
         .sheet(isPresented: $showSumVid) {
             SummaryVideoSheet(video: $sumVid) {

@@ -135,15 +135,22 @@ async function resolveUser(db: D1Database, s: unknown): Promise<string | null> {
 type ProfilSatir = {
   name: string | null; handle: string | null; avatar_json: string | null
   premium: number | null; admin: number | null
-  video_hak: number | null; lang: string | null
+  video_hak: number | null; lang: string | null; video_uretilen: number | null
 }
 
 /** main.py _profile_of (1389-1407) birebir — alan KÜMESİ aynen korunur.
  *  Dönen `satir` GET /api/profile'ın lang-karşılaştırması için de kullanılır. */
+async function ucretsizKesim(env: Env): Promise<number | null> {
+  try {
+    const v = Number(await env.KV.get('movelog:ucretsiz_kesim'))
+    return Number.isFinite(v) && v > 1_700_000_000 ? Math.trunc(v) : null
+  } catch { return null }
+}
+
 async function profilYukle(env: Env, uid: string): Promise<{ satir: ProfilSatir | null; profil: Record<string, unknown> }> {
   // 18.09: free_tactical kill-switch sorgusu kalkinca batch tek sorguya indi.
   const satir = await env.DB.prepare(
-    `SELECT name, handle, avatar_json, premium, admin, video_hak, lang
+    `SELECT name, handle, avatar_json, premium, admin, video_hak, lang, video_uretilen
        FROM users WHERE uid = ?1`).bind(uid).first<ProfilSatir>()
 
   // avatar: p.get('avatar') or {'type':'initials'} — Python'da boş obje de falsy
@@ -171,6 +178,11 @@ async function profilYukle(env: Env, uid: string): Promise<{ satir: ProfilSatir 
     ultra: false,
     sokak_hediye: false,   // SABİT false — eski sürüm uyumluluğu, alan KALDIRILAMAZ (main.py:1400-1405)
     admin: !!satir?.admin,
+    // 23.11.2026 İLK VİDEO HEDİYE (iOS 1.76+): kaç video üretti (kalıcı sayaç) + uygulamanın ücretsize
+    // geçtiği an (epoch sn). Bu andan ÖNCE indiren (AppTransaction.originalPurchaseDate) = eski kullanıcı,
+    // her şey açık. KV 'movelog:ucretsiz_kesim' yoksa null → istemci herkesi eski sayar (uygulama hâlâ ücretli).
+    video_uretilen: Math.trunc(Number(satir?.video_uretilen ?? 0)) || 0,
+    ucretsiz_kesim: await ucretsizKesim(env),
   }
   return { satir, profil }
 }
@@ -239,6 +251,17 @@ g.get('/api/profile', authUser, async (c) => {
     }
   } catch { /* main.py:1420-1421 — sessiz */ }
   return c.json(profil)
+})
+
+// POST /api/video/uretildi (23.11.2026, iOS 1.76+) — telefonda bir video bitti. 10.11'den beri videolar
+// sunucuya YÜKLENMİYOR (telefonda kalıyor), o yüzden "ilk video hediye" sayacı bu uçla tutulur.
+g.post('/api/video/uretildi', authUser, async (c) => {
+  const user = c.get('user')
+  const r = await c.env.DB.prepare(
+    `INSERT INTO users (uid, video_uretilen, created_at, updated_at) VALUES (?1, 1, ?2, ?2)
+     ON CONFLICT(uid) DO UPDATE SET video_uretilen = COALESCE(video_uretilen, 0) + 1, updated_at = excluded.updated_at
+     RETURNING video_uretilen`).bind(user, simdi()).first<{ video_uretilen: number }>()
+  return c.json({ ok: true, video_uretilen: Math.trunc(Number(r?.video_uretilen ?? 1)) })
 })
 
 // PUT /api/profile (main.py:2780-2791) — gevşek doğrulama: bilinmeyen alan sessiz yok sayılır;

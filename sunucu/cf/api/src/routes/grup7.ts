@@ -470,6 +470,8 @@ g.post('/api/videos/upload', authUser, async (c) => {
     // kartına çeviriyordu (kullanıcı videoyu almış olmasına rağmen).
     c.env.DB.prepare('DELETE FROM pending_videos WHERE vid = ?1 OR vid = ?2').bind(rid, `${day}_${ts}`),
     c.env.DB.prepare('DELETE FROM failed_videos WHERE vid = ?1 OR vid = ?2').bind(rid, `${day}_${ts}`),
+    // 23.11.2026 İLK VİDEO HEDİYE: kalıcı üretim sayacı (videos satırı R2 temizliğinde silinir, bu silinmez)
+    c.env.DB.prepare('UPDATE users SET video_uretilen = COALESCE(video_uretilen, 0) + 1 WHERE uid = ?1').bind(user),
   ])
   // 🔴 GERİ ALINDI 05.09 (Barış: "telefonda gözümün önünde ürettiğim klibin bildirim yollaması
   // saçma"). Bugün buraya bildirim eklemiştim; yanlıştı. GEREKÇE: telefon render'ı YALNIZCA

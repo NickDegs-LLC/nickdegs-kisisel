@@ -20,6 +20,7 @@ func rideLabel(_ t: String) -> String {
 struct GenerateSheet: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) var dismiss
+    @ObservedObject private var tamSurum = TamSurum.shared   // 23.11: ilk video hediye, sonrası tam sürüm
     let from: Double
     let to: Double
     let rideId: String?                         // nil = yeni üretim, dolu = mevcut videoyu düzenle
@@ -73,8 +74,13 @@ struct GenerateSheet: View {
     var body: some View {
         if let v = hazirVideo {
             VideoSonucView(url: v) { try? FileManager.default.removeItem(at: v); hazirVideo = nil; dismiss() }
+        } else if !tamSurum.uretebilir {
+            // 23.11.2026 TAM SÜRÜM: hediye video kullanıldıysa üretim yerine satın alma ekranı. Rotalar,
+            // Özetler, Sosyal (ortak sürüş) ve düzenle — bütün video giriş yolları bu ekrandan geçer (tek kapı).
+            TamSurumSheet(hediyeBitti: true)
         } else {
             uretimGovdesi
+                .task { _ = await store.profile() }   // sayaç/hak tazelensin (başka cihazda üretilmiş olabilir)
         }
     }
 
@@ -482,7 +488,8 @@ struct GenerateSheet: View {
         // 10.11.2026: YÜKLEME YOK — video telefonda kalır; sonuç ekranında izlenir, kaydedilir ya da silinir.
         await MainActor.run { telefonIs = nil; telefonAktif = false; telefonPct = 0; telefonAsama = "" }
         try? await Task.sleep(for: .seconds(0.6))   // üretim katmanı kapansın, sonra sonuç ekranı
-        await MainActor.run { hazirVideo = v }
+        await MainActor.run { TamSurum.shared.videoUretildi(); hazirVideo = v }   // 23.11: hediye video kullanıldı
+        Task { await store.videoUretildiBildir() }
     }
 
     func field(_ t: String) -> some View {
