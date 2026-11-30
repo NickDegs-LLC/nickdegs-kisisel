@@ -141,6 +141,8 @@ type ProfilSatir = {
 
 /** main.py _profile_of (1389-1407) birebir — alan KÜMESİ aynen korunur.
  *  Dönen `satir` GET /api/profile'ın lang-karşılaştırması için de kullanılır. */
+const ARKADAS_HEDIYE_SINIR = 3
+
 async function ucretsizKesim(env: Env): Promise<number | null> {
   try {
     const v = Number(await env.KV.get('movelog:ucretsiz_kesim'))
@@ -166,6 +168,14 @@ async function profilYukle(env: Env, uid: string): Promise<{ satir: ProfilSatir 
   const svOff = await svKapali(env)
   const kesim = await ucretsizKesim(env)
   const hediyeKapali = !!(await env.KV.get('movelog:hediye_kapali').catch(() => null))
+  // 30.11.2026 ARKADAŞ = HEDİYE VİDEO (Barış): her (onaylı) arkadaş 1 hediye video, en fazla 3.
+  // Taban hediye: kesimden sonra açılan hesapta hediye_kapali açıksa 0, değilse 1.
+  const arkadas = Number((await env.DB.prepare('SELECT COUNT(*) AS n FROM friends WHERE uid = ?1')
+    .bind(uid).first<{ n: number }>().catch(() => null))?.n ?? 0) || 0
+  const yeniHesap = kesim !== null && Number(satir?.created_at ?? Infinity) >= kesim
+  const tabanHediye = (hediyeKapali && yeniHesap) ? 0 : 1
+  const hediyeHak = tabanHediye + Math.min(ARKADAS_HEDIYE_SINIR, arkadas)
+  const videoSayac = Math.trunc(Number(satir?.video_uretilen ?? 0)) || 0
 
   const profil = {
     username: uid,
@@ -184,12 +194,12 @@ async function profilYukle(env: Env, uid: string): Promise<{ satir: ProfilSatir 
     // 23.11.2026 İLK VİDEO HEDİYE (iOS 1.76+): kaç video üretti (kalıcı sayaç) + uygulamanın ücretsize
     // geçtiği an (epoch sn). Bu andan ÖNCE indiren (AppTransaction.originalPurchaseDate) = eski kullanıcı,
     // her şey açık. KV 'movelog:ucretsiz_kesim' yoksa null → istemci herkesi eski sayar (uygulama hâlâ ücretli).
-    // 30.11.2026 HEDİYE KAPALI (Barış): kesimden SONRA açılan hesaplara sayaç en az 1 döner →
-    // istemci hediyeyi kullanılmış sayar, ilk videoda satın alma ekranı açılır. Eski kullanıcılar
-    // (originalPurchaseDate < kesim) istemcide zaten tam; onlara etkisi yok. Geri almak: KV
-    // 'movelog:hediye_kapali' anahtarını sil.
-    video_uretilen: Math.max(Math.trunc(Number(satir?.video_uretilen ?? 0)) || 0,
-      (kesim !== null && hediyeKapali && Number(satir?.created_at ?? Infinity) >= kesim) ? 1 : 0),
+    // 1.76 istemcisi yalnız `video_uretilen > 0` → kilit bilir: hakkı kalan kullanıcıya 0, kalmayana >=1 döner.
+    // 1.77+ `video_sayac` (gerçek sayaç) + `hediye_hak` (toplam hediye) okur. Aç/kapa: KV 'movelog:hediye_kapali'.
+    video_uretilen: videoSayac < hediyeHak ? 0 : Math.max(videoSayac, 1),
+    video_sayac: videoSayac,
+    hediye_hak: hediyeHak,
+    arkadas_hediye_sinir: ARKADAS_HEDIYE_SINIR,
     ucretsiz_kesim: kesim,
   }
   return { satir, profil }
