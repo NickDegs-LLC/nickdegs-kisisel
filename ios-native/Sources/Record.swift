@@ -78,6 +78,7 @@ struct GenerateSheet: View {
             // 23.11.2026 TAM SÜRÜM: hediye video kullanıldıysa üretim yerine satın alma ekranı. Rotalar,
             // Özetler, Sosyal (ortak sürüş) ve düzenle — bütün video giriş yolları bu ekrandan geçer (tek kapı).
             TamSurumSheet(hediyeBitti: true)
+                .task { _ = await store.profile() }   // 30.11 (1.77): arkadaş onayıyla kazanılan hak gelsin → kapı kendiliğinden açılır
         } else {
             uretimGovdesi
                 .task { _ = await store.profile() }   // sayaç/hak tazelensin (başka cihazda üretilmiş olabilir)

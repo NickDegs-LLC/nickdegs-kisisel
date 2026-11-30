@@ -13,8 +13,10 @@ import StoreKit
 //     Kesim henüz yoksa (uygulama hâlâ ücretli) üretimdeki herkes eski sayılır. Yalnız ÜRETİM ortamı —
 //     sandbox/TestFlight/App Review satın alma ekranını görür.
 //   · admin (sunucu profili) ve DEMO (ekran görüntüsü) modu
-// Tam değilse: ilk video hediye (sunucu sayacı `video_uretilen` == 0 ve cihazda bayrak yok); ondan sonra
-// video üretim ekranı yerine satın alma ekranı açılır. Sürüş kaydı, rotalar, kartlar, videolarım hep açık.
+// Tam değilse: hediye video hakkı kadar video (30.11.2026, 1.77): sunucu `hediye_hak` = taban (0/1) +
+// her ONAYLI arkadaş için 1 hediye video, en fazla 3 (`arkadas_hediye_sinir`). Kullanılan = max(sunucu
+// `video_sayac`, cihaz sayacı). Hak bitince video üretim ekranı yerine satın alma ekranı açılır.
+// Sürüş kaydı, rotalar, kartlar, videolarım hep açık.
 @MainActor
 final class TamSurum: ObservableObject {
     static let shared = TamSurum()
@@ -23,17 +25,38 @@ final class TamSurum: ObservableObject {
     @Published private(set) var satinAlindi = UserDefaults.standard.bool(forKey: "nd_tam")
     @Published private(set) var eskiKullanici = UserDefaults.standard.bool(forKey: "nd_tam_eski")
     @Published private(set) var admin = false
-    /// Sunucunun kalıcı sayacı (hesaba bağlı) + cihaz bayrağı (yükleme kopsa da hediye bir kez)
-    @Published private(set) var sunucuVideo = 0
-    @Published private(set) var yerelVideo = UserDefaults.standard.bool(forKey: "nd_ilk_video")
+    /// Sunucunun kalıcı sayacı (hesaba bağlı) + cihaz sayacı (bildirim kopsa da hediye fazladan kullanılmasın)
+    @Published private(set) var sunucuSayac = 0
+    @Published private(set) var yerelSayac: Int = TamSurum.yerelSayacOku()
+    /// Toplam hediye video hakkı (sunucu); son bilinen değer cihazda saklanır, yoksa 0
+    @Published private(set) var hediyeHak: Int = TamSurum.hediyeHakOku()
+    /// Arkadaş başına hediye üst sınırı (sunucu, varsayılan 3)
+    @Published private(set) var arkadasSinir = 3
     /// Uygulamanın ücretsize geçtiği an. nil = sunucu henüz bildirmedi / hâlâ ücretli.
     private var kesim: Double? = nil
     private var kesimBilindi = false
 
     var tam: Bool { satinAlindi || eskiKullanici || admin || AppEnv.demo }
-    var hediyeKullanildi: Bool { sunucuVideo > 0 || yerelVideo }
+    var kullanilan: Int { max(sunucuSayac, yerelSayac) }
+    var kalanHediye: Int { max(0, hediyeHak - kullanilan) }
+    var hediyeKullanildi: Bool { kullanilan > 0 }
     /// Yeni video üretebilir mi (tek kapı: GenerateSheet)
-    var uretebilir: Bool { tam || !hediyeKullanildi }
+    var uretebilir: Bool { tam || kalanHediye > 0 }
+
+    /// Cihaz sayacı; 1.76'daki "nd_ilk_video" bayrağı varsa en az 1 (göç)
+    nonisolated private static func yerelSayacOku() -> Int {
+        let d = UserDefaults.standard
+        var n = d.integer(forKey: "nd_video_sayac")
+        if d.bool(forKey: "nd_ilk_video") && n < 1 {
+            n = 1
+            d.set(n, forKey: "nd_video_sayac")
+        }
+        return n
+    }
+    nonisolated private static func hediyeHakOku() -> Int {
+        let d = UserDefaults.standard
+        return d.object(forKey: "nd_hediye_hak") != nil ? d.integer(forKey: "nd_hediye_hak") : 0   // profil gelmeden hak verme (ödeme ekranı profili tazeler)
+    }
 
     private var basladi = false
 
@@ -53,17 +76,21 @@ final class TamSurum: ObservableObject {
     /// Sunucu profilinden gelen alanlar (Store.profile() her çağrıldığında)
     func profil(_ p: Profile) {
         admin = p.admin ?? false
-        sunucuVideo = p.video_uretilen ?? 0
+        sunucuSayac = p.video_sayac ?? p.video_uretilen ?? 0
+        let hak = p.hediye_hak ?? 1
+        hediyeHak = hak
+        UserDefaults.standard.set(hak, forKey: "nd_hediye_hak")
+        arkadasSinir = p.arkadas_hediye_sinir ?? 3
         kesim = p.ucretsiz_kesim
         kesimBilindi = true
         Task { await yenile() }
     }
 
-    /// Bir video başarıyla üretildi (hediye kullanıldı)
+    /// Bir video başarıyla üretildi (hediye hakkından biri kullanıldı)
     func videoUretildi() {
-        yerelVideo = true
-        UserDefaults.standard.set(true, forKey: "nd_ilk_video")
-        sunucuVideo = max(sunucuVideo, 1)
+        yerelSayac += 1
+        UserDefaults.standard.set(yerelSayac, forKey: "nd_video_sayac")
+        sunucuSayac += 1
     }
 
     /// Hak durumunu StoreKit'ten yeniden oku.
@@ -110,13 +137,46 @@ struct TamSurumSheet: View {
                         }
                     }.padding(.top, 8)
 
-                    if hediyeBitti && !tam.tam {
-                        Label(L("Hediye videonu kullandın 🎁","You've used your free video 🎁"), systemImage: "gift.fill")
+                    // 30.11.2026 (1.77): "kullandın" yalnız gerçekten video yapmış ve hakkı bitmiş kullanıcıya
+                    if !tam.tam && tam.kullanilan > 0 && tam.kalanHediye == 0 {
+                        Label(L("Hediye videolarını kullandın 🎁","You've used your free videos 🎁"), systemImage: "gift.fill")
                             .font(.headline).foregroundStyle(Brand.accent)
                     }
-                    Text(L("İlk video bizden hediye. Sonrası için bir kez al, sınırsız video hep senin.",
-                           "Your first video is our gift. After that, buy once and make unlimited videos forever."))
+                    if !tam.tam && tam.kalanHediye > 0 {
+                        HStack(spacing: 10) {
+                            Label(L("Hediye videon var 🎁","You have free videos 🎁"), systemImage: "gift.fill")
+                                .font(.headline).foregroundStyle(Brand.accent)
+                            Spacer()
+                            Text("\(tam.kalanHediye)").font(.headline.monospacedDigit()).foregroundStyle(.white)
+                                .padding(.horizontal, 12).padding(.vertical, 4).background(Brand.gradient, in: Capsule())
+                        }
+                    }
+                    Text(L("Arkadaşını ekle: her arkadaşın 1 video hediye (en fazla 3). Ya da bir kez al, sınırsız video hep senin.",
+                           "Add friends: each friend gives you 1 free video (up to 3). Or buy once and make unlimited videos forever."))
                         .font(.footnote).foregroundStyle(.secondary)
+
+                    if !tam.tam {
+                        // 30.11.2026 (1.77): arkadaş ekle → hediye video (onaylı arkadaş başına 1, en fazla 3)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Button {
+                                dismiss()
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                    NotificationCenter.default.post(name: .ndDeepLink, object: "friends")
+                                }
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "person.badge.plus").foregroundStyle(Brand.accent).frame(width: 26)
+                                    Text(L("Arkadaş ekle, video kazan","Add friends, earn videos"))
+                                        .font(.system(size: 15, weight: .semibold))
+                                    Spacer()
+                                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                                }.contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                            Text(L("Arkadaşın isteği kabul edince hediye videon tanımlanır.",
+                                   "Your free video is added when your friend accepts the request."))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(16).glassPanel(18)
+                    }
 
                     VStack(alignment: .leading, spacing: 12) {
                         ozellik("infinity", L("Sınırsız rota videosu","Unlimited route videos"))

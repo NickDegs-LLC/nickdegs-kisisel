@@ -344,7 +344,8 @@ struct ProfileView: View {
                                     Text(L("Tam sürüm","Full version")).font(.system(size: 16, weight: .semibold))
                                     Text(tam.satinAlindi ? L("Aktif — teşekkürler!","Active — thank you!")
                                          : tam.tam ? L("Erken kullanıcı — sana ücretsiz","Early rider — free for you")
-                                         : L("İlk video hediye, sonrası tek seferlik","First video free, then a one-time purchase"))
+                                         : tam.kalanHediye > 0 ? L("Hediye videon var 🎁","You have free videos 🎁")
+                                         : L("Arkadaş ekle: video hediye · ya da tek seferlik","Add friends for free videos · or buy once"))
                                         .font(.caption2).foregroundStyle(.secondary)
                                 }
                                 Spacer()

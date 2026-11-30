@@ -101,6 +101,9 @@ struct Profile: Codable {
     var admin: Bool? = false             // 23.11.2026: TamSurum — admin her şeyi açık görür
     var video_uretilen: Int? = nil       // 23.11.2026: ilk video hediye sayacı (sunucu, kalıcı)
     var ucretsiz_kesim: Double? = nil    // 23.11.2026: uygulamanın ücretsize geçtiği an (epoch sn)
+    var video_sayac: Int? = nil          // 30.11.2026 (1.77): gerçek üretilen video sayısı (hesap, kalıcı)
+    var hediye_hak: Int? = nil           // 30.11.2026 (1.77): toplam hediye video hakkı = taban + min(3, onaylı arkadaş)
+    var arkadas_hediye_sinir: Int? = nil // 30.11.2026 (1.77): arkadaş başına hediye üst sınırı (=3)
 }
 struct Announcement: Identifiable { var title: String; var body: String; var url: String; var ts: Int; var id: Int { ts } }
 struct ActivitySummary: Codable, Identifiable, Hashable { var date: String; var summary: String; var videoId: String? = nil; var from: Double? = nil; var to: Double? = nil; var id: String { date } }
