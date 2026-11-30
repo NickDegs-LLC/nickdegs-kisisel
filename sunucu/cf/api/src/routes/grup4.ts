@@ -136,6 +136,7 @@ type ProfilSatir = {
   name: string | null; handle: string | null; avatar_json: string | null
   premium: number | null; admin: number | null
   video_hak: number | null; lang: string | null; video_uretilen: number | null
+  created_at: number | null
 }
 
 /** main.py _profile_of (1389-1407) birebir — alan KÜMESİ aynen korunur.
@@ -150,7 +151,7 @@ async function ucretsizKesim(env: Env): Promise<number | null> {
 async function profilYukle(env: Env, uid: string): Promise<{ satir: ProfilSatir | null; profil: Record<string, unknown> }> {
   // 18.09: free_tactical kill-switch sorgusu kalkinca batch tek sorguya indi.
   const satir = await env.DB.prepare(
-    `SELECT name, handle, avatar_json, premium, admin, video_hak, lang, video_uretilen
+    `SELECT name, handle, avatar_json, premium, admin, video_hak, lang, video_uretilen, created_at
        FROM users WHERE uid = ?1`).bind(uid).first<ProfilSatir>()
 
   // avatar: p.get('avatar') or {'type':'initials'} — Python'da boş obje de falsy
@@ -163,6 +164,8 @@ async function profilYukle(env: Env, uid: string): Promise<{ satir: ProfilSatir 
   // Street View kill-switch dosyası (main.py:1398) → lib/ortak svKapali (tek KV anahtarı 'sv_off'):
   // anahtar VARSA kapalı, silinince özellik otomatik geri gelir (admin paneli yazar/siler).
   const svOff = await svKapali(env)
+  const kesim = await ucretsizKesim(env)
+  const hediyeKapali = !!(await env.KV.get('movelog:hediye_kapali').catch(() => null))
 
   const profil = {
     username: uid,
@@ -181,8 +184,13 @@ async function profilYukle(env: Env, uid: string): Promise<{ satir: ProfilSatir 
     // 23.11.2026 İLK VİDEO HEDİYE (iOS 1.76+): kaç video üretti (kalıcı sayaç) + uygulamanın ücretsize
     // geçtiği an (epoch sn). Bu andan ÖNCE indiren (AppTransaction.originalPurchaseDate) = eski kullanıcı,
     // her şey açık. KV 'movelog:ucretsiz_kesim' yoksa null → istemci herkesi eski sayar (uygulama hâlâ ücretli).
-    video_uretilen: Math.trunc(Number(satir?.video_uretilen ?? 0)) || 0,
-    ucretsiz_kesim: await ucretsizKesim(env),
+    // 30.11.2026 HEDİYE KAPALI (Barış): kesimden SONRA açılan hesaplara sayaç en az 1 döner →
+    // istemci hediyeyi kullanılmış sayar, ilk videoda satın alma ekranı açılır. Eski kullanıcılar
+    // (originalPurchaseDate < kesim) istemcide zaten tam; onlara etkisi yok. Geri almak: KV
+    // 'movelog:hediye_kapali' anahtarını sil.
+    video_uretilen: Math.max(Math.trunc(Number(satir?.video_uretilen ?? 0)) || 0,
+      (kesim !== null && hediyeKapali && Number(satir?.created_at ?? Infinity) >= kesim) ? 1 : 0),
+    ucretsiz_kesim: kesim,
   }
   return { satir, profil }
 }
