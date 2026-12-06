@@ -71,8 +71,26 @@ struct NabizAyarView: View {
                             Text("\(b)").font(.system(size: 28, weight: .bold).monospacedDigit())
                             Text("bpm").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                         }
+                    } else if nabiz.sorun != nil {
+                        Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 20)).foregroundStyle(.orange)
                     } else if nabiz.baglanti == .baglaniyor || nabiz.baglanti == .bagli {
                         ProgressView()
+                    }
+                }
+                // 06.12 (Garmin Venu 4): çark sonsuza dek dönmesin — süre dolunca sebep + yapılacak adım
+                if let sorun = nabiz.sorun {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if sorun == .bulunamadi {
+                            Text(L("Bulunamadı. Bandı tak ya da saatinde nabız yayınını aç; telefon yakında olsun.",
+                                   "Not found. Put the strap on, or turn on heart rate broadcast on your watch, and keep your phone nearby."))
+                                .font(.caption).foregroundStyle(.primary)
+                        }
+                        Text(L("Garmin saatler nabzı yalnız yayın açıkken paylaşır: Ayarlar > Sağlık ve Zindelik > Bilek Nabzı > Nabız Yayınla (Broadcast Heart Rate). Bantta elektrotlar tene değmeli.",
+                               "Garmin watches only share heart rate while broadcasting is on: Settings > Health & Wellness > Wrist Heart Rate > Broadcast Heart Rate. A strap's electrodes must touch your skin."))
+                            .font(.caption).foregroundStyle(.secondary)
+                        Button { nabiz.yenidenDene() } label: {
+                            Label(L("Tekrar dene","Try again"), systemImage: "arrow.clockwise").font(.subheadline.weight(.semibold))
+                        }.buttonStyle(.borderless).foregroundStyle(Brand.accent)
                     }
                 }
                 Button(role: .destructive) { nabiz.unut() } label: {
@@ -107,12 +125,12 @@ struct NabizAyarView: View {
             }
 
             if !nabiz.taraniyor && nabiz.bulunanlar.isEmpty && nabiz.kayitliBantAdi == nil {
-                Text(L("Polar, Garmin, Wahoo ve standart Bluetooth nabız bantları çalışır. Bandı tak, elektrotlarını hafifçe ıslat ve ara.",
-                       "Works with Polar, Garmin, Wahoo and other standard Bluetooth heart rate straps. Put it on, moisten the electrodes slightly and search."))
+                Text(L("Polar, Garmin, Wahoo ve standart Bluetooth nabız bantları ile nabız yayını açık Garmin saatler çalışır. Bandı tak (elektrotları hafifçe ıslat) ya da saatinde yayını aç, sonra ara.",
+                       "Works with Polar, Garmin, Wahoo and other standard Bluetooth heart rate straps, and with Garmin watches that broadcast heart rate. Put the strap on (moisten the electrodes slightly) or turn on broadcasting on your watch, then search."))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Text(L("Bant bağlıyken telefonla kaydettiğin sürüşte nabız, rota noktalarınla birlikte kaydedilir.",
-                   "While a strap is connected, your heart rate is saved with your route points when you record with your phone."))
+            Text(L("Bant ya da saat bağlıyken telefonla kaydettiğin sürüşün nabzı telefonunda saklanır ve videona eklenir.",
+                   "While a strap or watch is connected, the heart rate from rides you record with your phone is kept on your phone and added to your videos."))
                 .font(.caption2).foregroundStyle(.secondary)
         }.padding(14).glassPanel(18)
     }
@@ -141,6 +159,8 @@ struct NabizAyarView: View {
     }
 
     private var baglantiMetni: String {
+        if nabiz.sorun == .bulunamadi { return L("Bağlanamadı","Couldn't connect") }
+        if nabiz.sorun == .veriYok { return L("Bağlandı, nabız gelmiyor","Connected, but no heart rate yet") }
         switch nabiz.baglanti {
         case .bagli: return L("Bağlı","Connected")
         case .baglaniyor: return L("Bağlanıyor…","Connecting…")

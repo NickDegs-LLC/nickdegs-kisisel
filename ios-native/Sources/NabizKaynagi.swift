@@ -167,6 +167,9 @@ final class NabizKaynagi: NSObject, ObservableObject {
     @Published private(set) var kayitliUUID: UUID?          // hatırlanan bant (UserDefaults)
     @Published private(set) var kayitliBantAdi: String?
     @Published private(set) var saglikDurum: SaglikDurum = .bilinmiyor
+    /// 06.12 (Garmin Venu 4 dersi): çark sonsuza dek dönmesin — ekran açıkken süre dolunca SEBEP söylenir.
+    enum BantSorun: Equatable { case bulunamadi, veriYok }
+    @Published private(set) var sorun: BantSorun?
 
     // ---- iç durum ----
     private static let servis = CBUUID(string: "180D")     // Heart Rate Service
@@ -184,6 +187,7 @@ final class NabizKaynagi: NSObject, ObservableObject {
     private var taramaNesli = 0
     private var bayatlikGorevi: Task<Void, Never>?
     private var yenidenDeneGorevi: Task<Void, Never>?
+    private var sorunGorevi: Task<Void, Never>?
     private lazy var saglik: HKHealthStore? = HKHealthStore.isHealthDataAvailable() ? HKHealthStore() : nil
 
     private var istiyor: Bool { istekKayit || istekEkran }
@@ -211,7 +215,8 @@ final class NabizKaynagi: NSObject, ObservableObject {
     /// Ayar ekranı açılınca/kapanınca (canlı bpm göstermek için kayıt dışında da bağlanır).
     func ekranAcik(_ acik: Bool) {
         istekEkran = acik
-        if !acik { taramaDurdur() }
+        if !acik { taramaDurdur(); sorunTemizle() }
+        if acik, kayitliUUID != nil, anlik == nil { sorunSayaci(.bulunamadi, 15) }
         if acik, merkez == nil, CBManager.authorization == .denied || CBManager.authorization == .restricted {
             btDurum = .izinYok
         }
@@ -263,14 +268,51 @@ final class NabizKaynagi: NSObject, ObservableObject {
         UserDefaults.standard.set(b.id.uuidString, forKey: Self.anahtarUUID)
         UserDefaults.standard.set(b.ad, forKey: Self.anahtarAd)
         anlikSifirla()
+        sorunTemizle()
         if let p = kesifler[b.id] { cevre = p; p.delegate = self }
         baglanti = .bekliyor
         guncelleBaglanti()
+        sorunSayaci(.bulunamadi, 15)
+    }
+
+    /// "Tekrar dene": bağlantıyı baştan kur, uyarıyı kaldır, süreyi yeniden başlat.
+    func yenidenDene() {
+        if AppEnv.demo { return }
+        sorunTemizle()
+        yenidenDeneGorevi?.cancel()
+        if let p = cevre, let m = merkez, m.state == .poweredOn { m.cancelPeripheralConnection(p) }
+        cevre = nil
+        anlikSifirla()
+        baglanti = kayitliUUID == nil ? .yok : .bekliyor
+        guncelleBaglanti()
+        sorunSayaci(.bulunamadi, 15)
+    }
+
+    private func sorunTemizle() {
+        sorunGorevi?.cancel(); sorunGorevi = nil
+        if sorun != nil { sorun = nil }
+    }
+
+    /// Ekran açıkken: `sn` sonra hâlâ bağlanılamadıysa / bağlı ama ölçüm yoksa sebebi yayınla.
+    private func sorunSayaci(_ tur: BantSorun, _ sn: Double) {
+        guard istekEkran else { return }
+        sorunGorevi?.cancel()
+        sorunGorevi = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(sn * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.anlik == nil else { return }
+            switch tur {
+            case .bulunamadi:
+                if self.baglanti == .bagli { self.sorunSayaci(.veriYok, 10) } else { self.sorun = .bulunamadi }
+            case .veriYok:
+                self.sorun = self.baglanti == .bagli ? .veriYok : .bulunamadi
+            }
+        }
     }
 
     /// Hatırlanan bandı unut ve bağlantıyı kes.
     func unut() {
         yenidenDeneGorevi?.cancel()
+        sorunTemizle()
         if let p = cevre { merkez?.cancelPeripheralConnection(p) }
         cevre = nil
         kayitliUUID = nil
@@ -338,7 +380,7 @@ final class NabizKaynagi: NSObject, ObservableObject {
         p.delegate = self
         switch p.state {
         case .connected:
-            if baglanti != .bagli { baglanti = .bagli; p.discoverServices([Self.servis]) }
+            if baglanti != .bagli { baglanti = .bagli; p.discoverServices([Self.servis]); sorunSayaci(.veriYok, 10) }
         case .connecting:
             baglanti = .baglaniyor
         default:
@@ -408,6 +450,8 @@ final class NabizKaynagi: NSObject, ObservableObject {
         cevre = p
         p.delegate = self
         baglanti = .bagli
+        if sorun == .bulunamadi { sorun = nil }
+        sorunSayaci(.veriYok, 10)                 // bağlandı ama ölçüm gelmezse (Garmin: yayın kapalı) söyle
         if let n = p.name, !n.isEmpty, kayitliBantAdi == L("Nabız bandı", "Heart rate strap") {
             kayitliBantAdi = n
             UserDefaults.standard.set(n, forKey: Self.anahtarAd)
@@ -453,6 +497,7 @@ final class NabizKaynagi: NSObject, ObservableObject {
     // MARK: - İç: canlı değer
 
     private func olcumGeldi(_ bpm: Int) {
+        if sorunGorevi != nil || sorun != nil { sorunTemizle() }
         anlik = bpm
         kaynakAdi = kayitliBantAdi ?? cevre?.name ?? L("Nabız bandı", "Heart rate strap")
         NabizSonDeger.shared.yaz(bpm)
@@ -489,7 +534,8 @@ final class NabizKaynagi: NSObject, ObservableObject {
         } else {
             bpm = Int(b[1])
         }
-        if bayrak & 0x04 != 0 && bayrak & 0x02 == 0 { return nil }
+        // 06.12: "temas yok" bayrağıyla değer ATILMAZ — bazı saat yayınları (sanal nabız) bayrağı yanlış basıyor;
+        // tene değmeyen bant zaten 0 gönderir ve aşağıdaki aralık süzgeci onu eler.
         guard bpm >= 25 && bpm <= 250 else { return nil }
         return bpm
     }
