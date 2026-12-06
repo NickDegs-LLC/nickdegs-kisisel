@@ -14,7 +14,22 @@ enum LocalRouteVideo {
     static var sonHata = ""
     private static func bitir(_ neden: String) -> URL? { sonHata = neden; return nil }
 
-    struct Pt { let coord: CLLocationCoordinate2D; let spd: Double }
+    /// 1.78: `hr` (nabız, bpm) ve `t` (epoch sn) EK alanlar — varsayılan nil, eski `Pt(coord:spd:)` çağrıları aynen derlenir.
+    /// hr doluysa ve Opts.nabiz açıksa köşede nabız göstergesi + bölge renkli çizgi çizilir (bkz. ZirveAni.swift).
+    struct Pt {
+        let coord: CLLocationCoordinate2D
+        let spd: Double
+        var hr: Int? = nil
+        var t: Double? = nil
+    }
+
+    // 1.78 NABIZ BÖLGELERİ — yaş bilinmediği için referans sürüşün EN YÜKSEK nabzı (%60/70/80/90 eşikleri).
+    // Video çizimi (UIColor) ile SwiftUI kartları (Color) aynı tabloyu kullanır.
+    static let bolgeRenkleri = ["#4FC3F7", "#34C759", "#FFD60A", "#FF9F0A", "#FF375F"]
+    static func nabizBolgesi(_ hr: Double, ref: Double) -> Int {
+        let o = hr / max(1, ref)
+        return o < 0.6 ? 0 : (o < 0.7 ? 1 : (o < 0.8 ? 2 : (o < 0.9 ? 3 : 4)))
+    }
 
     // Render seçenekleri — bulut motoruyla aynı kullanıcı tercihlerini taşır.
     struct Opts {
@@ -25,6 +40,14 @@ enum LocalRouteVideo {
         var dot = "#FF3B30"           // hex
         var camdist = "orta"          // yakin | orta | uzak
         var musicURL: URL? = nil      // önceden indirilmiş yerel m4a (Store.musicFile)
+        // ── 1.78 NABIZLI VİDEO + ZİRVE ANI (hepsi varsayılan KAPALI → eski video birebir aynı) ──
+        var nabiz = false             // Tam Sürüm + noktalarda hr: köşede canlı nabız + bölge renkli çizgi
+        var nabizMax: Int? = nil      // bölge referansı (sürüşün en yüksek nabzı); nil = noktalardan
+        var sureSn: Double? = nil     // sabit video süresi (zirve anı ağır çekimi); nil = km'ye göre
+        var kmBaslangic: Double = 0   // şeritteki km sürüşün başından saysın (zirve dilimi ortadan başlar)
+        var zirveBaslik: String? = nil            // zirve anı: üst başlık
+        var zirveAlt: String? = nil               // zirve anı: "168 bpm  ·  72 km/s"
+        var zirveKoord: CLLocationCoordinate2D? = nil   // zirve anı: haritada atan halka
     }
 
     static func render(points raw: [Pt], opts: Opts = Opts(),
@@ -39,6 +62,11 @@ enum LocalRouteVideo {
         let fps: Int32 = 30
         let pts = densify(raw)
         let km = routeKm(pts)
+        // 1.78 NABIZ: yalnız Opts.nabiz açık VE noktalarda gerçekten nabız varsa (yoksa video eskisi gibi)
+        let nabizAcik = opts.nabiz && pts.contains { $0.hr != nil }
+        let nabizRef = Double(max(1, opts.nabizMax ?? (pts.compactMap { $0.hr }.max() ?? 1)))
+        let kalpImg: UIImage? = (nabizAcik || opts.zirveBaslik != nil) ? kalpResmi() : nil
+        var kalpFaz = 0.0                                  // kalp atışı evresi (bpm'e göre ilerler)
         // MESAFE TABANLI İLERLEME (Barış 2026-08-26 "nokta zıplıyor" fiksi): nokta indeksiyle değil,
         // rota üzerindeki METRE ile ilerlenir -> aralıklar eşit olmasa da nokta/kamera SABİT hızda kayar.
         var cum: [Double] = [0]
@@ -50,18 +78,22 @@ enum LocalRouteVideo {
         let totM = max(1.0, cum[pts.count - 1])
         // tempo: kullanıcı "Kısa/Normal/Uzun" seçimiyle km başına saniye (bulut pacing'ine yakın)
         let sPerKm: Double = 4.2
-        let dur = max(10.0, min(60.0, km * sPerKm))
+        let dur = opts.sureSn.map { max(3.0, min(60.0, $0)) } ?? max(10.0, min(60.0, km * sPerKm))
         let frames = max(90, Int(dur * Double(fps)))
         // rota üzerindeki hedef metreye karşılık (koordinat, hız, alt-indeks) — ark uzunluğu enterpolasyonu
-        func konum(_ m: Double) -> (CLLocationCoordinate2D, Double, Int) {
+        func konum(_ m: Double) -> (CLLocationCoordinate2D, Double, Int, Double?) {
             let h = min(max(0, m), totM)
             var lo = 0, hi = pts.count - 1
             while lo + 1 < hi { let mid = (lo + hi) / 2; if cum[mid] <= h { lo = mid } else { hi = mid } }
             let seg = max(1e-6, cum[hi] - cum[lo]); let t = (h - cum[lo]) / seg
             let a = pts[lo], b = pts[hi]
+            // 1.78: nabız da aynı oranla ara değerlenir (bir uç boşsa yakın olan dolu uç)
+            var hr: Double? = nil
+            if let ha = a.hr, let hb = b.hr { hr = Double(ha) + Double(hb - ha) * t }
+            else if let y = (t < 0.5 ? (a.hr ?? b.hr) : (b.hr ?? a.hr)) { hr = Double(y) }
             return (CLLocationCoordinate2D(latitude: a.coord.latitude + (b.coord.latitude - a.coord.latitude) * t,
                                            longitude: a.coord.longitude + (b.coord.longitude - a.coord.longitude) * t),
-                    a.spd + (b.spd - a.spd) * t, lo)
+                    a.spd + (b.spd - a.spd) * t, lo, hr)
         }
 
         // Mod -> kamera karakteri. 3B = Apple foto-gerçekçi binalar (yakın + dik pitch),
@@ -140,8 +172,10 @@ enum LocalRouteVideo {
                                 return bitir("uygulama arka plana alındı — üretim durduruldu") }
             let prog = Double(f) / Double(max(1, frames - 1))
             let hedefM = prog * totM
-            let (c, spdNow, idx) = konum(hedefM)
-            let (ileri, _, _) = konum(hedefM + 90)          // 90m ilerisi -> yön (gürültüsüz)
+            let (c, spdNow, idx, hrNow) = konum(hedefM)
+            let (ileri, _, _, _) = konum(hedefM + 90)       // 90m ilerisi -> yön (gürültüsüz)
+            // 1.78: kalp, gösterilen nabız hızında atar (video zamanında)
+            if nabizAcik, let h = hrNow { kalpFaz += h / 60.0 / Double(fps) }
             let tHead = bearing(c, ileri)
             camLat += (c.latitude - camLat) * 0.25         // sıkı takip: nokta ekran merkezine mıhlı kalır
             camLon += (c.longitude - camLon) * 0.25
@@ -185,14 +219,18 @@ enum LocalRouteVideo {
             // yön: ileri-vektör çıktıda tam YUKARI baksın (ekran y aşağı) -> gereken dönüş
             let donusRad = -(atan2(vy, vx) + .pi / 2)
 
+            var ek = Ek()
+            ek.nabiz = nabizAcik; ek.hr = hrNow; ek.ref = nabizRef; ek.kalp = kalpImg
+            ek.kalpOlcek = (nabizAcik && hrNow != nil) ? kalpAtisi(kalpFaz) : 1
+            ek.baslik = opts.zirveBaslik; ek.alt = opts.zirveAlt; ek.zirveKoord = opts.zirveKoord
             let img = compose(snap: snap, pts: pts, idx: idx, size: size,
-                              spd: spdNow, cumKm: hedefM / 1000, uc: c,
+                              spd: spdNow, cumKm: opts.kmBaslangic + hedefM / 1000, uc: c,
                               cam: CLLocationCoordinate2D(latitude: camLat, longitude: camLon),
                               camHeading: head, pitched: pitch > 0,
                               merkezPx: merkezPx, donusRad: donusRad, capaBoy: capaBoy, olcek: olcek * olcekF,
                               line: opts.line == "none" ? nil : lineColor,
                               glass: opts.line == "glass" || opts.line == "clear",
-                              dot: dotColor)
+                              dot: dotColor, ek: ek)
             if let pb = pixelBuffer(from: img, size: size, pool: adaptor.pixelBufferPool) {
                 while !input.isReadyForMoreMediaData { try? await Task.sleep(nanoseconds: 8_000_000) }
                 adaptor.append(pb, withPresentationTime: CMTime(value: CMTimeValue(f), timescale: fps))
@@ -273,7 +311,7 @@ enum LocalRouteVideo {
                                 size: CGSize, spd: Double, cumKm: Double, uc: CLLocationCoordinate2D,
                                 cam: CLLocationCoordinate2D, camHeading: Double, pitched: Bool,
                                 merkezPx: CGPoint, donusRad: CGFloat, capaBoy: CGSize, olcek: CGFloat,
-                                line: UIColor?, glass: Bool, dot: UIColor) -> UIImage {
+                                line: UIColor?, glass: Bool, dot: UIColor, ek: Ek) -> UIImage {
         let r = UIGraphicsImageRenderer(size: size)
         let camLoc = CLLocation(latitude: cam.latitude, longitude: cam.longitude)
         // çapa pikseli -> çıktı pikseli: şu anki kamera merkezi çıktının ORTASINA gelir,
@@ -308,35 +346,87 @@ enum LocalRouteVideo {
                 let path = UIBezierPath()
                 var started = false
                 var onceki: CLLocationCoordinate2D?
+                // 1.78 NABIZ RENKLİ ÇİZGİ: düz renkli çizgide (cam/şeffaf/çizgisiz hariç) her parça kendi
+                // nabız bölgesinin renginde. Aynı bölgedeki ardışık parçalar TEK alt yolda toplanır
+                // (kare başı birkaç alt yol); boşlukta/kopuklukta yeni alt yol açılır -> kiriş çizilmez.
+                let bolgeRenk = ek.nabiz && !glass && line != nil
+                var parcalar: [(bolge: Int, yol: UIBezierPath)] = []
+                var aktif: UIBezierPath? = nil
+                var aktifBolge = -2
+                var sonQ: CGPoint? = nil
+                func parcaEkle(_ q: CGPoint, _ hr: Double?) {
+                    guard bolgeRenk, let a = sonQ else { return }
+                    let b = hr.map { nabizBolgesi($0, ref: ek.ref) } ?? -1
+                    if aktif == nil || b != aktifBolge {
+                        let y = UIBezierPath(); y.move(to: a)
+                        parcalar.append((bolge: b, yol: y)); aktif = y; aktifBolge = b
+                    }
+                    aktif?.addLine(to: q)
+                }
                 for i in 0...idx {
                     let c = pts[i].coord
                     let cl = CLLocation(latitude: c.latitude, longitude: c.longitude)
                     let uzak = camLoc.distance(from: cl)
-                    if uzak > 1500 { onceki = nil; continue }
+                    if uzak > 1500 { onceki = nil; sonQ = nil; aktif = nil; continue }
                     // ARKA-KAMERA AYNASI: eğik perspektifte kameranın arkasındaki noktalar ekrana
                     // AYNALANIP sahte paralel çizgi doğuruyor (az önce geçilen yol!). Kameranın
                     // arkasında (>100° açı farkı) ve >150m uzaktaki köşeler çizilmez.
                     if pitched, uzak > 150,
-                       abs(angDiff(bearing(cam, c), camHeading)) > 100 { onceki = nil; continue }
+                       abs(angDiff(bearing(cam, c), camHeading)) > 100 { onceki = nil; sonQ = nil; aktif = nil; continue }
                     let p = snap.point(for: c)
                     let kopuk = onceki.map {
                         CLLocation(latitude: $0.latitude, longitude: $0.longitude).distance(from: cl) > 80
                     } ?? true
                     let q = proj(p)
-                    if !started || kopuk { path.move(to: q); started = true } else { path.addLine(to: q) }
+                    if !started || kopuk {
+                        path.move(to: q); started = true; aktif = nil
+                    } else {
+                        path.addLine(to: q)
+                        parcaEkle(q, pts[i].hr.map(Double.init))
+                    }
+                    sonQ = q
                     onceki = c
                 }
                 if started, let son = onceki,
                    CLLocation(latitude: son.latitude, longitude: son.longitude)
                        .distance(from: CLLocation(latitude: uc.latitude, longitude: uc.longitude)) <= 80 {
-                    path.addLine(to: proj(snap.point(for: uc)))
+                    let q = proj(snap.point(for: uc))
+                    path.addLine(to: q)
+                    parcaEkle(q, ek.hr)
                 }
                 let w = size.width / 240                       // çözünürlükle ölçekli kalınlık
                 if glass {
                     UIColor.white.withAlphaComponent(0.45).setStroke(); path.lineWidth = w * 2.0; path.stroke()
                 } else {
                     UIColor.black.withAlphaComponent(0.55).setStroke(); path.lineWidth = w * 1.8; path.stroke()
-                    line!.setStroke(); path.lineWidth = w; path.stroke()
+                    if bolgeRenk, let anaRenk = line {
+                        for parca in parcalar {
+                            let renk = parca.bolge >= 0
+                                ? color(bolgeRenkleri[min(4, parca.bolge)], fallback: anaRenk) : anaRenk
+                            renk.setStroke()
+                            parca.yol.lineWidth = w
+                            parca.yol.lineCapStyle = .round; parca.yol.lineJoinStyle = .round
+                            parca.yol.stroke()
+                        }
+                    } else if let anaRenk = line {
+                        anaRenk.setStroke(); path.lineWidth = w; path.stroke()
+                    }
+                }
+            }
+            // 1.78 ZİRVE ANI: zirvenin yaşandığı yerde kalp ritmiyle atan halka (kamera arkasındaysa çizilmez)
+            if let zk = ek.zirveKoord {
+                let zl = CLLocation(latitude: zk.latitude, longitude: zk.longitude)
+                let uz = camLoc.distance(from: zl)
+                let arkada = pitched && uz > 150 && abs(angDiff(bearing(cam, zk), camHeading)) > 100
+                if uz < 1500 && !arkada {
+                    let zp = proj(snap.point(for: zk))
+                    let r0 = size.width / 34 * ek.kalpOlcek
+                    let halka = CGRect(x: zp.x - r0, y: zp.y - r0, width: r0 * 2, height: r0 * 2)
+                    color(bolgeRenkleri[4], fallback: .red).withAlphaComponent(0.30).setFill()
+                    g.fillEllipse(in: halka)
+                    UIColor.white.withAlphaComponent(0.9).setStroke()
+                    g.setLineWidth(size.width / 260)
+                    g.strokeEllipse(in: halka)
                 }
             }
             // konum işareti — tam enterpolasyon noktasında (kayarak ilerler)
@@ -355,6 +445,114 @@ enum LocalRouteVideo {
                 .foregroundColor: UIColor.white,
                 .strokeColor: UIColor.black, .strokeWidth: -3.0]
             bar.draw(at: CGPoint(x: 28, y: size.height - size.width * 0.030 - 34), withAttributes: attr)
+            // 1.78 bindirmeler: canlı nabız göstergesi (sağ üst) + zirve anı başlığı (sol üst)
+            nabizBindirmesi(g, size: size, ek: ek)
+        }
+    }
+
+    // MARK: - 1.78 nabız / zirve anı bindirmesi
+    /// compose'a giden ek çizim bilgisi (hepsi kapalıysa hiçbir şey çizilmez → eski video).
+    private struct Ek {
+        var nabiz = false              // gösterge + bölge renkli çizgi
+        var hr: Double? = nil          // şu anki nabız (yoksa "--")
+        var ref: Double = 1            // bölge referansı (en yüksek nabız)
+        var kalp: UIImage? = nil       // SF Symbol heart.fill (bir kez üretilir)
+        var kalpOlcek: CGFloat = 1     // atış ritmi büyütmesi
+        var baslik: String? = nil      // zirve anı başlığı
+        var alt: String? = nil         // zirve anı alt satırı
+        var zirveKoord: CLLocationCoordinate2D? = nil
+    }
+
+    /// heart.fill — kırmızı, büyük nokta boyutunda bir kez üretilir (kare başına UIImage yaratılmaz).
+    private static func kalpResmi() -> UIImage? {
+        let cfg = UIImage.SymbolConfiguration(pointSize: 160, weight: .bold)
+        return UIImage(systemName: "heart.fill", withConfiguration: cfg)?
+            .withTintColor(UIColor(red: 1, green: 0.22, blue: 0.37, alpha: 1), renderingMode: .alwaysOriginal)
+    }
+
+    /// Kalp atışı zarfı: kısa şişme (%12'lik evre) + üstel sönme. 1.0 ... 1.16
+    private static func kalpAtisi(_ faz: Double) -> CGFloat {
+        let f = faz - floor(faz)
+        let v = f < 0.12 ? f / 0.12 : exp(-(f - 0.12) * 7)
+        return CGFloat(1 + 0.16 * v)
+    }
+
+    /// bpm birimi (İspanyolca ppm); sayı + birim videoda çizilir.
+    static func bpmBirim() -> String { currentLang() == "es" ? "ppm" : "bpm" }
+
+    private static func nabizBindirmesi(_ g: CGContext, size: CGSize, ek: Ek) {
+        guard ek.nabiz || ek.baslik != nil else { return }
+        let u = min(size.width, size.height)
+        let ust = size.height * 0.055
+        let kenar = u * 0.04
+        var sagSinir = size.width - kenar                  // başlık bu x'i geçmesin (gösterge sağda)
+        g.saveGState()
+        defer { g.restoreGState() }
+        if ek.nabiz {
+            let fs = u * 0.072
+            let sayi = ek.hr.map { "\(Int($0.rounded()))" } ?? "--"
+            let birim = bpmBirim()
+            let sayiAttr: [NSAttributedString.Key: Any] = [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: fs, weight: .heavy),
+                .foregroundColor: UIColor.white]
+            let birimAttr: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: fs * 0.40, weight: .bold),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.85)]
+            let sayiBoy = (sayi as NSString).size(withAttributes: sayiAttr)
+            let birimBoy = (birim as NSString).size(withAttributes: birimAttr)
+            let kalpBoy = fs * 0.95
+            let pad = u * 0.024
+            let kutuW = pad + kalpBoy + pad * 0.6 + sayiBoy.width + pad * 0.35 + birimBoy.width + pad
+            let kutuH = max(kalpBoy, sayiBoy.height) + pad * 1.1
+            let kutu = CGRect(x: size.width - kenar - kutuW, y: ust, width: kutuW, height: kutuH)
+            sagSinir = kutu.minX - kenar * 0.5
+            let kapsul = UIBezierPath(roundedRect: kutu, cornerRadius: kutuH / 2)
+            UIColor.black.withAlphaComponent(0.42).setFill(); kapsul.fill()
+            if let h = ek.hr {                              // kenar: o anki nabız bölgesinin rengi
+                color(bolgeRenkleri[nabizBolgesi(h, ref: ek.ref)], fallback: .white).setStroke()
+                kapsul.lineWidth = max(2, u * 0.006); kapsul.stroke()
+            }
+            if let k = ek.kalp {
+                let s = kalpBoy * ek.kalpOlcek
+                let oran = k.size.width / max(1, k.size.height)
+                let mx = kutu.minX + pad + kalpBoy / 2
+                k.draw(in: CGRect(x: mx - s * oran / 2, y: kutu.midY - s / 2, width: s * oran, height: s),
+                       blendMode: .normal, alpha: ek.hr == nil ? 0.45 : 1)
+            }
+            let sx = kutu.minX + pad + kalpBoy + pad * 0.6
+            (sayi as NSString).draw(at: CGPoint(x: sx, y: kutu.midY - sayiBoy.height / 2), withAttributes: sayiAttr)
+            (birim as NSString).draw(at: CGPoint(x: sx + sayiBoy.width + pad * 0.35,
+                                                 y: kutu.midY + sayiBoy.height * 0.30 - birimBoy.height),
+                                     withAttributes: birimAttr)
+        }
+        if let baslik = ek.baslik {
+            g.setShadow(offset: .zero, blur: u * 0.012, color: UIColor.black.withAlphaComponent(0.75).cgColor)
+            let bAttr: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: u * 0.056, weight: .heavy),
+                .foregroundColor: UIColor.white,
+                .strokeColor: UIColor.black, .strokeWidth: -2.5]
+            let genislik = max(u * 0.3, sagSinir - kenar)
+            let kutu = (baslik as NSString).boundingRect(
+                with: CGSize(width: genislik, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin], attributes: bAttr, context: nil)
+            (baslik as NSString).draw(with: CGRect(x: kenar, y: ust, width: genislik, height: ceil(kutu.height)),
+                                      options: [.usesLineFragmentOrigin], attributes: bAttr, context: nil)
+            if let alt = ek.alt {
+                let afs = u * 0.042
+                let aAttr: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.monospacedDigitSystemFont(ofSize: afs, weight: .bold),
+                    .foregroundColor: UIColor.white,
+                    .strokeColor: UIColor.black, .strokeWidth: -2.5]
+                let ay = ust + ceil(kutu.height) + u * 0.012
+                var ax = kenar
+                if let k = ek.kalp {
+                    let s = afs * 0.95
+                    let oran = k.size.width / max(1, k.size.height)
+                    k.draw(in: CGRect(x: ax, y: ay + afs * 0.12, width: s * oran, height: s))
+                    ax += s * oran + afs * 0.3
+                }
+                (alt as NSString).draw(at: CGPoint(x: ax, y: ay), withAttributes: aAttr)
+            }
         }
     }
 
@@ -396,12 +594,18 @@ enum LocalRouteVideo {
                         let t = Double(k) / Double(n)
                         out.append(Pt(coord: CLLocationCoordinate2D(latitude: a.latitude + (b.latitude - a.latitude) * t,
                                                                     longitude: a.longitude + (b.longitude - a.longitude) * t),
-                                      spd: p[i].spd + (p[i + 1].spd - p[i].spd) * t))
+                                      spd: p[i].spd + (p[i + 1].spd - p[i].spd) * t,
+                                      hr: araNabiz(p[i].hr, p[i + 1].hr, t)))
                     }
                 }
             }
         }
         return out
+    }
+    /// 1.78: ara noktanın nabzı — iki uç doluysa doğrusal, biri boşsa yakın olan uç (ikisi boşsa nil)
+    private static func araNabiz(_ a: Int?, _ b: Int?, _ t: Double) -> Int? {
+        if let a, let b { return Int((Double(a) + Double(b - a) * t).rounded()) }
+        return t < 0.5 ? (a ?? b) : (b ?? a)
     }
     private static func routeKm(_ p: [Pt]) -> Double { cumKm(p, upTo: p.count - 1) }
     private static func cumKm(_ p: [Pt], upTo idx: Int) -> Double {

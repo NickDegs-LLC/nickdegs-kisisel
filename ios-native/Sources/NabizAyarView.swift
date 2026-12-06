@@ -35,8 +35,8 @@ struct NabizAyarView: View {
                     baslik("Apple Watch")
                     HStack(alignment: .top, spacing: 12) {
                         Image(systemName: "applewatch").font(.system(size: 22)).foregroundStyle(Brand.accent).frame(width: 30)
-                        Text(L("Saatle kaydettiğin sürüşlerde nabız doğrudan saatten gelir. Telefonla kaydederken saatin ölçtüğü nabız Apple Sağlık üzerinden eklenir.",
-                               "Rides you record on your watch get heart rate straight from the watch. When you record with your phone, the heart rate your watch measures is added through Apple Health."))
+                        Text(L("Apple Watch'un ölçtüğü nabız Apple Sağlık üzerinden eklenir; sürüşü saatle ya da telefonla kaydetmen fark etmez.",
+                               "The heart rate your Apple Watch measures is added through Apple Health, whether you record the ride on your watch or your phone."))
                             .font(.caption).foregroundStyle(.secondary)
                         Spacer(minLength: 0)
                     }.padding(14).glassPanel(18)

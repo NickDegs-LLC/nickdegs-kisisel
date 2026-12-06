@@ -295,7 +295,9 @@ struct RoutesView: View {
             // 10.11: yalnız DEMO/mağaza görseli — video oluştur ve sonuç ekranlarını doğrudan aç
             if AppEnv.demo && demoSonuc == nil && createRide == nil {
                 try? await Task.sleep(for: .milliseconds(600))
-                if AppEnv.screen == "uret", let r = rides.first(where: { $0.sample != true }) ?? rides.first { createRide = r }
+                // 1.78: "zirve" = aynı üretim ekranı; üstte zirve anı + nabız özeti kartları (demo nabız verisi)
+                if AppEnv.screen == "uret" || AppEnv.screen == "zirve",
+                   let r = rides.first(where: { $0.sample != true }) ?? rides.first { createRide = r }
                 if AppEnv.screen == "sonuc" {
                     let u = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("demo.mp4")
                     if FileManager.default.fileExists(atPath: u.path) { demoSonuc = u }

@@ -57,6 +57,11 @@ struct GenerateSheet: View {
     @State private var showAudioPicker = false
     @AppStorage("nd_line_color") private var lineColor = "#00E5FF"   // kullanıcının seçtiği rota çizgi rengi
     @AppStorage("nd_dot_color") private var dotColor = "#FF3B30"     // takip noktası rengi ("line" = çizgiyle aynı)
+    // 1.78 NABIZLI VİDEO + ZİRVE ANI (ZirveAni.swift): sürüşün nabız verisi (yoksa nil) + Tam Sürüm anahtarı
+    @State private var nabiz: ZirveNabizVerisi? = nil
+    @State private var nabizYuklendi = false
+    @State private var zirveAcik = false
+    @AppStorage("nd_nabiz_video") private var nabizVideo = true
     // "Çizgiyle aynı" seçiliyken gönderilecek gerçek renk: glass/clear/none çizgide beyaz nokta
     private var resolvedDot: String { dotColor == "line" ? (lineColor.hasPrefix("#") ? lineColor : "#FFFFFF") : dotColor }
 
@@ -72,17 +77,38 @@ struct GenerateSheet: View {
     }
 
     var body: some View {
-        if let v = hazirVideo {
-            VideoSonucView(url: v) { try? FileManager.default.removeItem(at: v); hazirVideo = nil; dismiss() }
-        } else if !tamSurum.uretebilir {
-            // 23.11.2026 TAM SÜRÜM: hediye video kullanıldıysa üretim yerine satın alma ekranı. Rotalar,
-            // Özetler, Sosyal (ortak sürüş) ve düzenle — bütün video giriş yolları bu ekrandan geçer (tek kapı).
-            TamSurumSheet(hediyeBitti: true)
-                .task { _ = await store.profile() }   // 30.11 (1.77): arkadaş onayıyla kazanılan hak gelsin → kapı kendiliğinden açılır
-        } else {
-            uretimGovdesi
-                .task { _ = await store.profile() }   // sayaç/hak tazelensin (başka cihazda üretilmiş olabilir)
+        ZStack {
+            if let v = hazirVideo {
+                // 1.78: nabız verisi varsa sonuç ekranında "Zirve anını çıkar" satırı (sürüş sonucu girişi)
+                VideoSonucView(url: v, zirveGiris: nabiz.map { ZirveGiris(from: from, to: to, aspect: aspect, nabiz: $0) }) {
+                    try? FileManager.default.removeItem(at: v); hazirVideo = nil; dismiss()
+                }
+            } else if !tamSurum.uretebilir {
+                // 23.11.2026 TAM SÜRÜM: hediye video kullanıldıysa üretim yerine satın alma ekranı. Rotalar,
+                // Özetler, Sosyal (ortak sürüş) ve düzenle — bütün video giriş yolları bu ekrandan geçer (tek kapı).
+                TamSurumSheet(hediyeBitti: true)
+                    // 1.78: nabız verisi varsa ödeme ekranının üstünde bulanık zirve anı önizlemesi
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if let n = nabiz {
+                            ZirveKarti(nabiz: n, kompakt: true)
+                                .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 4)
+                        }
+                    }
+                    .task { _ = await store.profile() }   // 30.11 (1.77): arkadaş onayıyla kazanılan hak gelsin → kapı kendiliğinden açılır
+            } else {
+                uretimGovdesi
+                    .task { _ = await store.profile() }   // sayaç/hak tazelensin (başka cihazda üretilmiş olabilir)
+            }
         }
+        .task { await nabizYukle() }
+    }
+
+    /// 1.78: sürüşün nabız verisi (ham iz + Apple Sağlık). Yoksa nil — ekran ve video eskisi gibi.
+    private func nabizYukle() async {
+        guard !nabizYuklendi else { return }
+        let n = await ZirveVeri.yukle(store: store, from: from, to: to)
+        nabiz = n
+        nabizYuklendi = true
     }
 
     @ViewBuilder private var uretimGovdesi: some View {
@@ -92,6 +118,25 @@ struct GenerateSheet: View {
                 VStack(alignment: .leading, spacing: 18) {
                     Text(rideId == nil ? L("Video oluştur","Create video")
                                        : L("Videoyu düzenle","Edit video")).font(.title2.bold())
+
+                    // ═══ 1.78 KALBİNİN EN HIZLI ATTIĞI AN + NABIZ ÖZETİ ═══
+                    if let n = nabiz {
+                        ZirveKarti(nabiz: n) { zirveAcik = true }
+                        ZirveNabizOzeti(nabiz: n)
+                        if tamSurum.tam {
+                            Toggle(isOn: $nabizVideo) {
+                                Label(L("Nabızlı video","Heart rate video"), systemImage: "heart.fill")
+                            }.tint(Brand.accent).padding(.horizontal, 14).padding(.vertical, 10).glassPanel(14)
+                            Text(mode == "3d" || (ortak && grup != nil)
+                                 ? L("3B görünümde nabız çizilmez; Düz ya da Kuş bakışı seç.",
+                                     "Heart rate isn't drawn in 3D; choose Flat or Bird's-eye.")
+                                 : L("Köşede canlı nabız; çizgi nabız bölgesine göre renklenir.",
+                                     "Live heart rate in the corner; the line is colored by heart rate zone."))
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                    } else if nabizYuklendi {
+                        ZirveNabizYok()
+                    }
 
                     field(L("Aktivite","Activity"))
                     Picker("", selection: $type) {
@@ -284,6 +329,12 @@ struct GenerateSheet: View {
                     }
                 }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
             }
+            // 1.78 ZİRVE ANI üretimi (yalnız Tam Sürüm kartın düğmesinden açılır; hediye hakkı tüketmez)
+            .fullScreenCover(isPresented: $zirveAcik) {
+                if let n = nabiz {
+                    ZirveAniSheet(from: from, to: to, aspect: aspect, nabiz: n).environmentObject(store)
+                }
+            }
         }
         .presentationDetents([.large])
         .interactiveDismissDisabled(telefonAktif)   // telefonda üretim sırasında sheet kapatılamaz
@@ -475,7 +526,15 @@ struct GenerateSheet: View {
             lopt.mode = mode; lopt.aspect = aspect   // lopt.premium varsayılan true (1080p) — herkese
             lopt.line = lineColor; lopt.dot = resolvedDot; lopt.camdist = camdist
             lopt.musicURL = mURL
-            video = await LocalRouteVideo.render(points: pts, opts: lopt,
+            // 1.78 NABIZLI VİDEO (yalnız Tam Sürüm + nabız verisi + anahtar açık): nabız ham izden mesafe
+            // oranıyla render noktalarına taşınır. Aksi hâlde noktalar/ayarlar aynen — video eskisi gibi.
+            var cizim = pts
+            if nabizVideo, tamSurum.tam, let n = nabiz {
+                cizim = ZirveVeri.nabizAktar(pts, kaynak: n)
+                lopt.nabiz = true
+                lopt.nabizMax = n.enYuksek
+            }
+            video = await LocalRouteVideo.render(points: cizim, opts: lopt,
                                                  onAsama: { a in Task { @MainActor in telefonAsama = a } },
                                                  onProgress: { p in Task { @MainActor in pctYaz(p) } })
         }
@@ -553,6 +612,8 @@ let TACTICAL_TRACKS: [String] = [
 // "Galeriye kaydet" → Fotoğraflar; "Paylaş" → paylaşım sayfası; "Kapat" → dosya silinir (kaydedilmediyse kaybolur).
 struct VideoSonucView: View {
     let url: URL
+    var baslik: String? = nil              // 1.78: zirve anı sonucu kendi başlığını verir
+    var zirveGiris: ZirveGiris? = nil      // 1.78: nabız verisi varsa "Zirve anını çıkar" satırı
     var kapat: () -> Void
     @State private var player: AVPlayer? = nil
     @State private var kaydediliyor = false
@@ -564,7 +625,7 @@ struct VideoSonucView: View {
         ZStack {
             AuroraBackground()
             VStack(spacing: 14) {
-                Text(L("Videon hazır 🎬","Your video is ready 🎬")).font(.title2.bold()).padding(.top, 16)
+                Text(baslik ?? L("Videon hazır 🎬","Your video is ready 🎬")).font(.title2.bold()).padding(.top, 16)
                 if let player {
                     VideoPlayer(player: player)
                         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -603,6 +664,9 @@ struct VideoSonucView: View {
                     Button { if kaydedildi { kapat() } else { soruyor = true } } label: {
                         Text(L("Kapat","Close")).frame(maxWidth: .infinity)
                     }.buttonStyle(.glassy)
+                }
+                if let z = zirveGiris {
+                    ZirveSonucSatiri(giris: z, acilinca: { player?.pause() })
                 }
                 if !kaydedildi {
                     Text(L("Video sunucuda saklanmaz. Kaydetmezsen kapatınca silinir.",
