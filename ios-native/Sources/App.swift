@@ -40,6 +40,7 @@ struct MoveLogApp: App {
             }
             .task {
                 TamSurum.shared.baslat()   // 23.11: tam sürüm hakkı (StoreKit) + yarım kalmış işlemleri bitir
+                CanliAktivite.shared.baslat()   // 06.12 (1.78): Kilit Ekranı / Dinamik Ada canlı sürüş (DEMO'da kendisi başlamaz)
                 if store.gate == .checking { await store.validate() }
                 // 18.09: ConvoyVoice / PttEngine kaldırıldı (sesli iletişim çıktı).
                 if store.gate == .valid { await bekleyenDavetiKabulEt() }

@@ -40,6 +40,8 @@ struct ProfileView: View {
     @State private var showFeedback = false
     @State private var showTam = false   // 23.11: tam sürüm (inceleyici satın almayı her zaman Profil'de bulur)
     @ObservedObject private var tam = TamSurum.shared
+    @ObservedObject private var nabiz = NabizKaynagi.shared   // 06.12.2026 (1.78): nabız kaynakları
+    @State private var showNabiz = false
     @State private var showDelete = false
     @State private var showRename = false
     @State private var newName = ""
@@ -227,6 +229,20 @@ struct ProfileView: View {
                                 .font(.caption2).foregroundStyle(.secondary)
                         }.padding(14).glassPanel(18).tint(Brand.accent)
 
+                        // 06.12.2026 (1.78): NABIZ KAYNAKLARI — Bluetooth bant / Apple Sağlık (NabizAyarView)
+                        section(L("Nabız","Heart rate"))
+                        Button { showNabiz = true } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "heart.fill").font(.system(size: 22)).foregroundStyle(.red).frame(width: 30)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(L("Nabız kaynakları","Heart rate sources")).font(.system(size: 16, weight: .semibold))
+                                    Text(nabizAltyazi).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                            }.padding(14).contentShape(Rectangle())
+                        }.buttonStyle(.plain).glassPanel(18)
+
                         section(L("Günlük özet","Daily summary"))
                         VStack(spacing: 0) {
                             Toggle(isOn: Binding(
@@ -379,6 +395,7 @@ struct ProfileView: View {
         .sheet(isPresented: $showHandle) { HandleSheet(current: prof?.handle ?? "", onDone: { Task { prof = await store.profile() } }) }
         .sheet(isPresented: $showFeedback) { FeedbackSheet() }
         .sheet(isPresented: $showTam) { TamSurumSheet() }
+        .sheet(isPresented: $showNabiz) { NabizAyarView() }
         // 16.09: canlı telsiz daveti + PTT meşgul polling'i TELSİZ sekmesine taşındı.
         .sheet(isPresented: $showSumVid) {
             SummaryVideoSheet(video: $sumVid) {
@@ -415,6 +432,14 @@ struct ProfileView: View {
     func section(_ t: String) -> some View {
         Text(t.uppercased()).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 6)
+    }
+    /// Nabız satırı alt yazısı. 🔴 Bant adı/bpm L()'in DIŞINDA (L() İngilizce SABİT metne göre arar).
+    var nabizAltyazi: String {
+        guard let ad = nabiz.kayitliBantAdi else {
+            return L("Bluetooth bant · Apple Sağlık","Bluetooth strap · Apple Health")
+        }
+        if let b = nabiz.anlik { return ad + " · " + String(b) + " bpm" }
+        return ad
     }
     func sensDesc(_ s: String) -> String {
         switch s {

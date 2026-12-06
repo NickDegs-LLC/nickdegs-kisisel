@@ -183,6 +183,14 @@ final class Tracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         startMotionLive()   // v6: araçta olduğumuz sürece bekleme sayacını hareket işlemcisi tazeler
         startHeartbeat()
         GpsKuyruk.shared.bosalt()
+        nabizBant(true)     // 1.78: hatırlanan Bluetooth nabız bandına bağlan (yoksa hiçbir şey yapmaz)
+    }
+
+    // 1.78 NABIZ: kayıt/takip uyanıkken hatırlanan banda bağlı kal, beklemede/kapalıyken bırak.
+    // 🔴 Tek yönlü + ERTELENMİŞ: NabizKaynagi @MainActor ve init'i Tracker'a dokunmaz; Task ile
+    // çağrıldığı için Tracker.init sırasında bile static-let init kilidi oluşmaz.
+    private func nabizBant(_ acik: Bool) {
+        Task { @MainActor in NabizKaynagi.shared.kayitDurumu(acik) }
     }
 
     // BEKLEME: tam GPS + diri-oturum kapat (mavi ok kaybolur); significant-change açık kalır (hareketle uyanır).
@@ -191,6 +199,7 @@ final class Tracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         idleAnchor = lastLoc
         idleSpeedHits = 0; progAnchor = nil
         stopMotionLive()
+        nabizBant(recording)   // 1.78: beklemede bandı bırak (manuel kayıt sürüyorsa bağlı kalır)
         mgr.stopUpdatingLocation()
         if #available(iOS 17.0, *) { (bgSession as? CLBackgroundActivitySession)?.invalidate(); bgSession = nil }
         // 18.09 (Barış: DI'daki ok 7/24 sönmüyor): GPS dururken "arka plan konum uygulaması" bayrağı da kapanır —
@@ -264,6 +273,7 @@ final class Tracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         // uyanması bu bayrağa bağlı DEĞİL.
         mgr.allowsBackgroundLocationUpdates = false
         GpsKuyruk.shared.bosalt()   // 🔴 tamponu SİLMEZ: elde kalanı göndermeyi dener (silme YALNIZ logout)
+        nabizBant(recording)        // 1.78: oto-takip kapandı; manuel kayıt sürmüyorsa bandı bırak
         set(false)
     }
 
@@ -287,6 +297,7 @@ final class Tracker: NSObject, ObservableObject, CLLocationManagerDelegate {
         mgr.allowsBackgroundLocationUpdates = false
         }
         DispatchQueue.main.async { self.recording = false; self.rideStart = nil }
+        nabizBant(active && !idleMode)   // 1.78: oto-takip uyanık değilse bandı bırak
         return r
     }
 

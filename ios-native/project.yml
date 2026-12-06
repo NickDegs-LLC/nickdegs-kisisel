@@ -19,6 +19,7 @@ targets:
     sources:
       - path: Sources
       - path: Resources
+      - path: Shared        # 06.12 (1.78): Live Activity ortak tipi — MoveLogWidgets ile AYNI dosya
     # Info.plist DOSYASI (taban) + INFOPLIST_KEY_* (üstüne merge edilir).
     # fetch/processing: iOS Ayarlar'da "Arka Plan Uygulama Yenileme" satırını görünür kılar +
     # BGTaskScheduler ile periyodik uyanışta takip diriltilir ("asla durmasın" emniyeti).
@@ -30,7 +31,7 @@ targets:
         # kullanıcıyı yanlışlıkla o dile (Türkçe) düşürüyordu. Fallback dili = en.
         CFBundleDevelopmentRegion: en
         CFBundleLocalizations: [en, tr, de, fr, es, it, pt, ru, ja, zh, ko, ar]
-        UIBackgroundModes: [location, fetch, processing, remote-notification, audio]
+        UIBackgroundModes: [location, fetch, processing, remote-notification, audio, bluetooth-central]   # 1.78: nabız bandı ekran kapalıyken de akar
         BGTaskSchedulerPermittedIdentifiers: [com.nickdegs.kisisel.refresh]
         CFBundleURLTypes:
           - CFBundleTypeRole: Editor
@@ -41,8 +42,15 @@ targets:
           TrackRide: "Rota kaydı için tam konum doğruluğu gerekir; kapalıyken rotan kilometrelerce hatalı görünür ve kaydedilemez."
         # v6: hareket işlemcisi (araç/bisiklet algılama) — takip ancak GERÇEKTEN araçtayken uyanır/uyur
         NSMotionUsageDescription: "Sürüşlerini otomatik algılamak için hareket verisi kullanılır: takip yalnızca araçta/bisikletteyken açılır, dururken pil ve gizlilik için kapanır."
+        # 06.12 (1.78): kayıt sürerken Kilit Ekranı + Dinamik Ada canlı sürüş (ActivityKit)
+        NSSupportsLiveActivities: true
+        # 06.12 (1.78): nabız kaynakları — veriler telefondan çıkmaz (NabizKaynagi.swift)
+        NSBluetoothAlwaysUsageDescription: "Bluetooth nabız bandına (Polar, Garmin, Wahoo vb.) bağlanıp sürüş sırasında nabzını rotana ve rota videona eklemek için. Nabız verin telefonunda kalır."
+        NSHealthShareUsageDescription: "Apple Sağlık'taki nabız kayıtlarını (ör. Apple Watch) okuyup rota videona ve zirve anına eklemek için. Sağlık verilerin telefonundan çıkmaz."
     dependencies:
       - target: MoveLogWatch   # watch app iOS paketine gömülür (Watch/ dizinine)
+      - target: MoveLogWidgets # 06.12 (1.78): Live Activity eklentisi — PlugIns/ içine gömülür
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nickdegs.kisisel
@@ -91,6 +99,32 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: "Move Log"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+  # 06.12 (1.78) KİLİT EKRANI + DİNAMİK ADA: WidgetKit eklentisi (yalnız ActivityConfiguration).
+  # MARKETING_VERSION kök settings'ten miras (ana uygulamayla aynı olmak ZORUNDA — Apple yükleme şartı);
+  # CURRENT_PROJECT_VERSION CI'da komut satırından tüm hedeflere aynı basılır. Burada EZİLMEZ.
+  # İmza: MoveLog/MoveLogWatch gibi hedef-bazlı PROVISIONING_PROFILE_SPECIFIER; CODE_SIGN_STYLE=Manual,
+  # CODE_SIGN_IDENTITY ve DEVELOPMENT_TEAM CI'daki xcodebuild satırından gelir (diğer hedeflerle aynı).
+  # Yetki (entitlement) GEREKMEZ: Live Activity ActivityKit ile yerelden güncellenir (push yok, App Group yok).
+  MoveLogWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets/Sources
+      - path: Shared        # SurusAktiviteOzellik — ana uygulamayla AYNI dosya
+    info:
+      path: Widgets/Info.plist
+      properties:
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nickdegs.kisisel.widgets
+        TARGETED_DEVICE_FAMILY: "1"
+        PROVISIONING_PROFILE_SPECIFIER: "NickDegs Widgets AppStore"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: "Move Log"
+        SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
   MoveLogUITests:
     type: bundle.ui-testing
     platform: iOS
