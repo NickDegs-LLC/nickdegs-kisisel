@@ -61,7 +61,7 @@ struct GenerateSheet: View {
     @State private var nabiz: ZirveNabizVerisi? = nil
     @State private var nabizYuklendi = false
     @State private var zirveAcik = false
-    @AppStorage("nd_nabiz_video") private var nabizVideo = true
+    @AppStorage("nd_nabiz_video") private var nabizVideo = false   // 06.12 Barış: isteyen ekler — varsayılan KAPALI, seçim hatırlanır
     // "Çizgiyle aynı" seçiliyken gönderilecek gerçek renk: glass/clear/none çizgide beyaz nokta
     private var resolvedDot: String { dotColor == "line" ? (lineColor.hasPrefix("#") ? lineColor : "#FFFFFF") : dotColor }
 
@@ -125,7 +125,7 @@ struct GenerateSheet: View {
                         ZirveNabizOzeti(nabiz: n)
                         if tamSurum.tam {
                             Toggle(isOn: $nabizVideo) {
-                                Label(L("Nabızlı video","Heart rate video"), systemImage: "heart.fill")
+                                Label(L("Videoya nabzımı ekle","Add my heart rate to the video"), systemImage: "heart.fill")
                             }.tint(Brand.accent).padding(.horizontal, 14).padding(.vertical, 10).glassPanel(14)
                             Text(mode == "3d" || (ortak && grup != nil)
                                  ? L("3B görünümde nabız çizilmez; Düz ya da Kuş bakışı seç.",
