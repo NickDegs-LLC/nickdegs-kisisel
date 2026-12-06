@@ -131,18 +131,35 @@ async function adminq(env: Env, msg: string) {
   await adminqLib(env, msg)
 }
 
-/** main.py:2967 _uye_bildir — yeni üye bildirimi ('ÜYELİK' kelimesi bilinçli, wa-notify APP_RE filtresi). */
-async function uyeBildir(env: Env, username: string, isim: string | null, yontem: string, iletisim: string) {
+/** Yeni üye bildirimi ('ÜYELİK' kelimesi bilinçli, wa-notify APP_RE filtresi).
+ *  06.12.2026 (Barış): "abone" sayısı kaldırıldı — users.premium 03.11 ücretsiz döneminden kalma bir etiketti,
+ *  hiçbir şeyi açmıyordu ve herkesi abone gösteriyordu. Satın alım sunucuda bilinmez (StoreKit cihazda);
+ *  bunun yerine gerçek bilgi: platform, toplamlar, iOS/Android dağılımı, son 7 gün, kesimden beri video yapan. */
+function platformBul(ua: string): string {
+  if (/okhttp|android|dalvik/i.test(ua)) return 'Android'
+  if (/darwin|cfnetwork|iphone|ipad|ios/i.test(ua)) return 'iOS'
+  return '?'
+}
+async function uyeBildir(env: Env, username: string, isim: string | null, yontem: string, iletisim: string, ua = '') {
   try {
+    const hafta = simdi() - 7 * 86400
+    const kesim = Number(await env.KV.get('movelog:ucretsiz_kesim').catch(() => null)) || 0
     const say = await env.DB.prepare(
-      "SELECT COUNT(*) AS toplam, COALESCE(SUM(CASE WHEN premium = 1 THEN 1 ELSE 0 END), 0) AS abone FROM users")
-      .first<{ toplam: number; abone: number }>()
+      `SELECT COUNT(*) AS toplam,
+              COALESCE(SUM(created_at >= ?1), 0) AS hafta,
+              COALESCE(SUM(created_at >= ?2), 0) AS kesimden,
+              COALESCE(SUM(created_at >= ?2 AND video_uretilen > 0), 0) AS video_yapan,
+              (SELECT COUNT(DISTINCT uid) FROM push_tokens WHERE platform = 'apns') AS ios,
+              (SELECT COUNT(DISTINCT uid) FROM push_tokens WHERE platform = 'fcm') AS android
+         FROM users`).bind(hafta, kesim)
+      .first<{ toplam: number; hafta: number; kesimden: number; video_yapan: number; ios: number; android: number }>()
     await adminq(env,
-      `🎉 Move Log Üyelik\n` +
+      `🎉 Move Log Üyelik (${platformBul(ua)})\n` +
       `${isim || '(isimsiz)'} — ${yontem} girişi\n` +
       `${iletisim || '—'} · id ${username.slice(0, 16)}\n` +
-      `Toplam: ${say?.toplam ?? 0} üye · ${say?.abone ?? 0} abone`)
-  } catch { /* sessiz — main.py:2972 try/except */ }
+      `Toplam ${say?.toplam ?? 0} üye (iOS ${say?.ios ?? 0} · Android ${say?.android ?? 0}) · son 7 gün +${say?.hafta ?? 0}\n` +
+      `Ücretsize geçişten beri ${say?.kesimden ?? 0} yeni üye, ${say?.video_yapan ?? 0}'i video yaptı`)
+  } catch { /* sessiz */ }
 }
 
 // ---------- RS256 (Apple/Google ID token) doğrulama ----------
@@ -496,10 +513,10 @@ g.post('/auth/apple', async (c) => {
   const now = simdi()
   const ad = name ? name.slice(0, 40) : ''
   if (!mevcut) {
-    // 18.10: İLK VİDEO HEDİYE KALDIRILDI (Barış istemedi; bkz. migrations/0014). Yeni üye hak almadan doğar.
-    await env.DB.prepare('INSERT INTO users (uid, name, apple_sub, video_hak, premium, created_at, updated_at) VALUES (?1,?2,?3,0,1,?4,?4)')
+    // 06.12: premium=0 (eski 'herkes premium' etiketi kalktı). 18.10: İLK VİDEO HEDİYE KALDIRILDI (Barış istemedi; bkz. migrations/0014). Yeni üye hak almadan doğar.
+    await env.DB.prepare('INSERT INTO users (uid, name, apple_sub, video_hak, premium, created_at, updated_at) VALUES (?1,?2,?3,0,0,?4,?4)')
       .bind(username, ad || null, sub, now).run()
-    await uyeBildir(env, username, ad || null, 'Apple', String(payload?.email ?? ''))
+    await uyeBildir(env, username, ad || null, 'Apple', String(payload?.email ?? ''), c.req.header('user-agent') ?? '')
   } else {
     // setdefault(apple_sub) + (name boşsa) name (main.py:603-605)
     await env.DB.prepare(
@@ -603,9 +620,9 @@ g.post('/auth/google', async (c) => {
   const ad = nm ? nm.slice(0, 40) : ''
   if (!mevcut) {
     // 18.10: İLK VİDEO HEDİYE KALDIRILDI (Apple dalıyla aynı) — yeni üye hak almadan doğar.
-    await env.DB.prepare('INSERT INTO users (uid, name, google_sub, video_hak, premium, created_at, updated_at) VALUES (?1,?2,?3,0,1,?4,?4)')
+    await env.DB.prepare('INSERT INTO users (uid, name, google_sub, video_hak, premium, created_at, updated_at) VALUES (?1,?2,?3,0,0,?4,?4)')
       .bind(username, ad || null, sub, now).run()
-    await uyeBildir(env, username, ad || null, 'Google', String(payload?.email ?? ''))
+    await uyeBildir(env, username, ad || null, 'Google', String(payload?.email ?? ''), c.req.header('user-agent') ?? '')
   } else {
     await env.DB.prepare(
       `UPDATE users SET google_sub = COALESCE(google_sub, ?2),
@@ -680,7 +697,7 @@ g.post('/auth/sms/verify', async (c) => {
       .bind(username, phone, adminMi ? 1 : 0, now).run()
   }
   const adminOldu = adminMi || !!mevcut?.admin
-  if (yeniUye && !adminOldu) await uyeBildir(env, username, null, 'SMS', phone)
+  if (yeniUye && !adminOldu) await uyeBildir(env, username, null, 'SMS', phone, c.req.header('user-agent') ?? '')
   await cihazBagla(env, c, username)
   return c.json({ token: await makeJwt(env, username), user: username })
 })

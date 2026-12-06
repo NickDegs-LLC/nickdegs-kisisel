@@ -790,7 +790,8 @@ g.post('/api/rides/upload', authUser, async (c) => {
   const db = c.env.DB
   const user = c.get('user')
   const prof = await getUser(db, user)
-  if (!prof?.premium) hata(402, 'GPX/TCX yükleme premium özelliğidir')
+  // 06.12: yeni üyeler artık premium=0 doğuyor → içe aktarma herkese açık (ücretsiz mod; video kilidi istemcide)
+  if (!prof?.premium && !UCRETSIZ_MOD) hata(402, 'GPX/TCX yükleme premium özelliğidir')
   const govde = await c.req.arrayBuffer()
   if (govde.byteLength > 100 * 1024 * 1024) hata(413, 'dosya çok büyük (en fazla 100MB)')
   const track = parseRouteFile(new TextDecoder('utf-8').decode(govde))
@@ -889,7 +890,7 @@ g.post('/api/rides/generate', authUser, async (c) => {
     // ÜCRETSİZ MOD (03.11): bulut yok — telefon kuyruğu. pending_videos'a YAZILMAZ (sonsuz
     // "Hazırlanıyor" olmasın); bütçe sayacı yok (GPU maliyeti sıfır). Yeni istemci bu yanıtı alınca
     // üretimi telefonda hemen başlatır; eski istemci bir sonraki açılışta /api/local-renders ile alır.
-    if (!profRow) yaz.unshift(db.prepare('INSERT OR IGNORE INTO users (uid, premium, created_at, updated_at) VALUES (?1, 1, ?2, ?2)').bind(user, now))
+    if (!profRow) yaz.unshift(db.prepare('INSERT OR IGNORE INTO users (uid, premium, created_at, updated_at) VALUES (?1, 0, ?2, ?2)').bind(user, now))
     if (yaz.length) await db.batch(yaz)
     await yerelKuyrugaYaz(env, user, req)
     return c.json({ ok: true, yerel: true, vid })
@@ -986,7 +987,7 @@ g.post('/api/rides/:ride_id/regenerate', authUser, async (c) => {
   req.vid = vid
   if (UCRETSIZ_MOD) {
     // ÜCRETSİZ MOD (03.11): yeniden üretim de telefonda (bkz. generate).
-    if (!profRow) yaz.unshift(db.prepare('INSERT OR IGNORE INTO users (uid, premium, created_at, updated_at) VALUES (?1, 1, ?2, ?2)').bind(user, now))
+    if (!profRow) yaz.unshift(db.prepare('INSERT OR IGNORE INTO users (uid, premium, created_at, updated_at) VALUES (?1, 0, ?2, ?2)').bind(user, now))
     if (yaz.length) await db.batch(yaz)
     await yerelKuyrugaYaz(env, user, req)
     return c.json({ ok: true, yerel: true, vid })
