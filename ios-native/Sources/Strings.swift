@@ -461,7 +461,9 @@ func L(_ tr: String, _ en: String) -> String {
     let lang = currentLang()
     if lang == "tr" { return tr }
     if lang == "en" { return en }
-    return TRANS[en]?[lang] ?? en
+    // 06.12.2026 (1.78): ek çeviri sözlükleri ayrı dosyalarda (paralel çalışmada çakışmasın).
+    for d in [TRANS, TRANS_NABIZ, TRANS_CANLI, TRANS_VIDEO] { if let v = d[en]?[lang] { return v } }
+    return en
 }
 
 // MARK: - Demo veri (native ekran görüntüleri — kişisel veri YOK)
