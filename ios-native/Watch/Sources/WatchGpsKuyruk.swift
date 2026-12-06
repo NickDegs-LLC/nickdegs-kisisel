@@ -480,7 +480,7 @@ final class WatchGpsKuyruk {
             .init(name: "altitude", value: String(n.alt)),
             .init(name: "accuracy", value: String(n.acc)),
         ]
-        if n.hr > 0 { q.append(.init(name: "hr", value: String(Int(n.hr)))) }
+        // 06.12.2026 (Barış, 1.78): `hr` artık GÖNDERİLMEZ — nabız cihazda kalır (sunucu zaten okumuyordu).
         c.queryItems = q
         return c.url
     }

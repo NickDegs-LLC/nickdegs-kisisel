@@ -116,9 +116,12 @@ final class WorkoutManager: NSObject, ObservableObject {
     private var peekTimer: Timer?
     private var peekStarted = Date.distantPast
     private let apiBase = "https://kisisel-api.nickdegs.com"
+    /// 06.12.2026 (Barış, 1.78): nabız cihazda kalır — saat canlı nabzı sunucuya RAPORLAMAZ.
+    /// (Arkadaş canlı nabız ekranı iOS'ta da Android'de de yoktu; yol kapalı, kod yeniden açılabilsin diye duruyor.)
+    private let canliNabizRaporu = false
 
     func startHRPeek() {
-        guard !running, !peekActive else { return }   // aktif sürüşte HR zaten akıyor, gerek yok
+        guard canliNabizRaporu, !running, !peekActive else { return }   // aktif sürüşte HR zaten akıyor, gerek yok
         peekActive = true; peekStarted = Date()
         let types: Set<HKSampleType> = [HKQuantityType(.heartRate)]
         store.requestAuthorization(toShare: [], read: types) { [weak self] _, _ in
