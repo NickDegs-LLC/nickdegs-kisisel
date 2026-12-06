@@ -47,6 +47,7 @@ targets:
         # 06.12 (1.78): nabız kaynakları — veriler telefondan çıkmaz (NabizKaynagi.swift)
         NSBluetoothAlwaysUsageDescription: "Bluetooth nabız bandına (Polar, Garmin, Wahoo vb.) bağlanıp sürüş sırasında nabzını rotana ve rota videona eklemek için. Nabız verin telefonunda kalır."
         NSHealthShareUsageDescription: "Apple Sağlık'taki nabız kayıtlarını (ör. Apple Watch) okuyup rota videona ve zirve anına eklemek için. Sağlık verilerin telefonundan çıkmaz."
+        NSHealthUpdateUsageDescription: "Move Log Apple Sağlık'a hiçbir veri yazmaz; Sağlık erişimi yalnız nabız kayıtlarını okuyup rota videona eklemek için kullanılır."
     dependencies:
       - target: MoveLogWatch   # watch app iOS paketine gömülür (Watch/ dizinine)
       - target: MoveLogWidgets # 06.12 (1.78): Live Activity eklentisi — PlugIns/ içine gömülür
