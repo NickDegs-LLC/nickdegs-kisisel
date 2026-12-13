@@ -203,7 +203,8 @@ struct TamSurumSheet: View {
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Text("$4.99").font(.headline).foregroundStyle(.white)
+                                // 13.12.2026: fiyat 14,99 $ — yalnız DEMO/ekran görüntüsü kartı; gerçek kart (ProductView) fiyatı mağazadan canlı alır.
+                                Text("$14.99").font(.headline).foregroundStyle(.white)
                                     .padding(.horizontal, 16).padding(.vertical, 8).background(Brand.gradient, in: Capsule())
                             }.padding(16).glassPanel(18)
                         } else {

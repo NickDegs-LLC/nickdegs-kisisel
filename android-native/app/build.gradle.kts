@@ -14,7 +14,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
-        versionName = "1.77"   // 10.11: video yalnız telefonda, sunucuya yükleme yok, galeriye kaydet. 1.76: bahşiş. 1.75: ücretsiz + kartlar
+        versionName = "1.78"   // 13.12: Tam Sürüm kilidi (Play tam_surum 14,99 $, iOS paritesi). 1.77 (10.11): video yalnız telefonda, sunucuya yükleme yok, galeriye kaydet. 1.76: bahşiş. 1.75: ücretsiz + kartlar
     }
 
     signingConfigs {

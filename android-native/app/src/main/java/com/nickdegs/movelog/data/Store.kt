@@ -13,6 +13,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import androidx.lifecycle.viewModelScope
 import com.nickdegs.movelog.KonumKuyrugu
 import com.nickdegs.movelog.util.saveVideoToGallery
 import com.nickdegs.movelog.ui.L
@@ -93,6 +95,25 @@ class Store(app: Application) : AndroidViewModel(app) {
         private set
     var loginError by mutableStateOf(false)
 
+    // 13.12.2026 TAM SÜRÜM (iOS TamSurum.swift eşi): video üretimi hediye hakkı / tek seferlik `tam_surum`.
+    // Tek BillingClient örneği burada yaşar; açılışta bağlanır, onCleared'da kapanır.
+    val tam = TamSurum(app, viewModelScope,
+        sunucuyaBildir = { jeton -> reqCode("/api/tamsurum/google", "POST", JSONObject().put("token", jeton)) },
+        hesap = { if (token.isEmpty()) "" else me })
+
+    override fun onCleared() { tam.kapat(); super.onCleared() }
+
+    /** Telefonda bir video başarıyla üretildi: cihaz sayacı +1, sunucu sayacı POST /api/video/uretildi. */
+    fun videoUretildi() {
+        tam.videoUretildi()
+        viewModelScope.launch {
+            val d = req("/api/video/uretildi", "POST", JSONObject()) ?: return@launch
+            runCatching { JSONObject(d) }.getOrNull()?.let { o ->
+                if (o.optBoolean("ok", false) && o.has("video_uretilen")) tam.sunucuSayacAyarla(o.optInt("video_uretilen", 0))
+            }
+        }
+    }
+
     // Açılış kapısı: token yoksa giriş; varsa SUNUCUDA doğrulanana kadar CHECKING.
     var auth by mutableStateOf(if ((prefs.getString("nd_token", "") ?: "").isEmpty()) AuthState.NEED_LOGIN else AuthState.CHECKING)
 
@@ -112,6 +133,7 @@ class Store(app: Application) : AndroidViewModel(app) {
                 if (rc == 200) {
                     val o = JSONObject(c.inputStream.bufferedReader().readText())
                     me = o.optString("username", me); persistPremium(true)
+                    tam.profil(o)   // tam sürüm / hediye video alanları
                 }
                 rc
             } catch (e: Exception) { -1 }
@@ -167,6 +189,7 @@ class Store(app: Application) : AndroidViewModel(app) {
     // 🔴 temizleArkaPlan: dosya silme G/Ç'si UI iş parçacığında YAPILMAZ (bu çağrı bir düğmeden gelir).
     fun signOut() {
         persistToken(""); prefs.edit().remove("nd_token").apply(); auth = AuthState.NEED_LOGIN
+        tam.hesapDegisti()
         // 🔴 KUYRUK BURADA SİLİNMEZ (22.09'da eklenip aynı gün geri alındı). Sebebi:
         // "çıkış yap / tekrar gir" kullanıcının bir şey ters gidince ilk denediği şeydir ve tam da
         // şebekesizken denenir. Silseydik 8 saatlik yolculuğun 20.000 noktası UYARISIZ, ONAYSIZ
@@ -287,6 +310,7 @@ class Store(app: Application) : AndroidViewModel(app) {
         avatarEmoji = if (av?.optString("type") == "emoji") av.optString("value", "") else ""
         pro = o.optBoolean("pro", false)
         persistPremium(true)
+        tam.profil(o)   // 13.12: tam sürüm / hediye video alanları (admin, tam_surum, created_at, ucretsiz_kesim, ...)
     }
 
     /** 05.11.2026: Play satın alma jetonunu sunucuya doğrulat (/api/pro/google). Başarıda pro=true. */
@@ -352,6 +376,7 @@ class Store(app: Application) : AndroidViewModel(app) {
         val ok = req("/api/account", "DELETE") != null
         if (ok) {
             persistToken(""); prefs.edit().remove("nd_token").apply(); auth = AuthState.NEED_LOGIN
+            tam.hesapDegisti()
             // Hesap SİLİNDİ: bekleyen noktaların gideceği yer kalmadı, cihazda tutmak anlamsız
             // (üstelik hesap silme taahhüdüyle çelişir). Kuyruğu da sil.
             KonumKuyrugu.temizleArkaPlan(getApplication<Application>())

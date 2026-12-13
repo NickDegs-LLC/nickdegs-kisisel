@@ -90,6 +90,30 @@ fun GenerateSheet(store: Store, from: Double, to: Double, type: String, onClose:
     val cams = listOf(Opt("yakin", L("Yakın", "Near")), Opt("orta", L("Orta", "Medium")), Opt("uzak", L("Uzak", "Far")))
     val lineColors = listOf("#00E5FF", "#FF3B30", "#39FF14", "#FFD60A", "#FF7AB6", "#FFFFFF", "#7C4DFF", "#FF8C00")
 
+    // 13.12.2026 TAM SÜRÜM KAPISI (iOS GenerateSheet eşi — TEK kapı): hediye hakkı bitmiş ve tam olmayan
+    // kullanıcı video ayarları yerine satın alma ekranını görür. Hak görünmüyorsa önce profil tazelenir
+    // (arkadaş hediyesi yeni tanımlanmış olabilir). Karar bir kez "açık" olunca bu ekran boyunca açık kalır
+    // (üretimden sonra hak bitse de sonuç ekranının altında satın alma ekranı belirmez).
+    var kilitli by remember { mutableStateOf<Boolean?>(if (store.tam.uretebilir) false else null) }
+    LaunchedEffect(Unit) {
+        if (kilitli == null) { store.loadProfile(); kilitli = !store.tam.uretebilir }
+    }
+    LaunchedEffect(store.tam.uretebilir) {
+        if (kilitli == true && store.tam.uretebilir) kilitli = false   // satın aldı / hediye tanımlandı
+    }
+    if (kilitli == null) {
+        ModalBottomSheet(onDismissRequest = onClose, containerColor = Brand.card) {
+            Box(Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Brand.accent)
+            }
+        }
+        return
+    }
+    if (kilitli == true) {
+        TamSurumSheet(store, hediyeBitti = true, onClose = onClose)
+        return
+    }
+
     ModalBottomSheet(onDismissRequest = onClose, containerColor = Brand.card) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -198,6 +222,7 @@ fun GenerateSheet(store: Store, from: Double, to: Double, type: String, onClose:
             Button(
                 onClick = onClick@{
                     val act = ctx as? android.app.Activity
+                    if (!store.tam.uretebilir) { kilitli = true; return@onClick }   // hak bu arada bittiyse
                     if (act == null || YerelVideo.calisiyor) {
                         android.widget.Toast.makeText(ctx, L("Başka bir video şu an üretiliyor.",
                             "Another video is being created right now."), android.widget.Toast.LENGTH_SHORT).show()
@@ -217,6 +242,7 @@ fun GenerateSheet(store: Store, from: Double, to: Double, type: String, onClose:
                             camdist = cam, line = line, dot = dotHex, grup = ortakAnahtar))
                         busy = false
                         if (f != null) {
+                            store.videoUretildi()   // 13.12: hediye sayacı (cihaz +1, sunucu POST /api/video/uretildi)
                             hazir = f   // sonuç ekranı (VideoSonuc) açılır
                         } else {
                             val neden = YerelVideo.sonHata.ifEmpty { L("Video üretilemedi.", "Couldn't create the video.") }

@@ -47,6 +47,7 @@ fun ProfileScreen(store: Store) {
     var showSumVid by remember { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }
     var showAvatar by remember { mutableStateOf(false) }
+    var showTam by remember { mutableStateOf(false) }   // 13.12: Tam Sürüm ekranı
     fun saveSummary() { scope.launch { store.setSummarySettings(com.nickdegs.movelog.data.SummaryCfg(sumOn, sumHour, sumVid)) } }
     LaunchedEffect(Unit) {
         store.loadProfile(); friends = store.friends()
@@ -83,18 +84,28 @@ fun ProfileScreen(store: Store) {
                 color = Color(0xFF9AA4B2), fontSize = 12.sp)
         }
 
-        // 03.11.2026: Premium kartı, Günlük 2× Boost ve tek seferlik video paketleri KALDIRILDI —
-        // Move Log tamamen ücretsiz (abonelik/IAP yok). Tek satırlık bilgi kartı kalıyor.
+        // 13.12.2026 TAM SÜRÜM satırı (iOS Profile.swift eşi) — herkese görünür; dokununca TamSurumSheet.
+        // (03.11'deki "Move Log ücretsiz / Tüm özellikler açık" bilgi kartı kaldırıldı.)
         item {
-            Surface(color = Brand.card, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth()) {
+            val tam = store.tam
+            Surface(color = Brand.card, shape = RoundedCornerShape(22.dp),
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).clickable { showTam = true }) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Star, null, tint = Brand.accent)
+                    Text("🏍️", fontSize = 26.sp)
                     Spacer(Modifier.width(12.dp))
-                    Column {
-                        Text(L("Move Log ücretsiz", "Move Log is free"), color = Color.White, fontWeight = FontWeight.Bold)
-                        Text(L("Tüm özellikler açık — videolar telefonunda üretilir", "All features unlocked — videos are created on your phone"),
-                            color = Color(0xFF9AA4B2), fontSize = 13.sp)
+                    Column(Modifier.weight(1f)) {
+                        Text(L("Tam sürüm", "Full version"), color = Color.White, fontWeight = FontWeight.Bold)
+                        Text(when {
+                                tam.satinAlmaVar -> L("Aktif — teşekkürler!", "Active — thank you!")
+                                tam.tam -> L("Erken kullanıcı — sana ücretsiz", "Early rider — free for you")
+                                else -> L("Sınırsız video, tek seferlik", "Unlimited videos, one-time")
+                            }, color = Color(0xFF9AA4B2), fontSize = 13.sp)
+                        if (!tam.tam) {
+                            Text(L("Kalan hediye video: {n}", "Free videos left: {n}").replace("{n}", "${tam.kalanHediye}"),
+                                color = Brand.accent, fontSize = 12.sp)
+                        }
                     }
+                    Icon(Icons.Filled.ChevronRight, null, tint = Color(0xFF9AA4B2))
                 }
             }
         }
@@ -319,6 +330,10 @@ fun ProfileScreen(store: Store) {
             })
     }
 
+
+    if (showTam) {
+        TamSurumSheet(store, hediyeBitti = false) { showTam = false }
+    }
 
     if (showDelete) {
         AlertDialog(onDismissRequest = { showDelete = false },
