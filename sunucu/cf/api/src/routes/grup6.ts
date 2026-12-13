@@ -1777,4 +1777,46 @@ g.post('/api/pro/google', authUser, async (c) => {
   return c.json({ ok: true, pro: true })
 })
 
+// ═══════════════════════════════════════════════════════════════════════════════════════
+// 13.12.2026 MOVE LOG TAM SÜRÜM — ANDROID (Barış: "Android'i ücretli yap, iOS'la aynı"; 14,99 $ tek seferlik)
+//   POST /api/tamsurum/google {token} — Play purchases.products "tam_surum" (kalıcı ürün, tüketilmez)
+// iOS'ta hak StoreKit'te kalır, sunucu bilmez. Android'de Play sahipliği yine asıl kaynak; sunucu kaydı
+// (iap_transactions + users.prefs_json.tam_surum) muhasebe + Telegram bildirimi + /api/profile `tam_surum` yedeği.
+// Sahiplik: aynı orderId başka hesaba bağlıysa 409 (pro/boost ile aynı kural). İdempotent.
+// ═══════════════════════════════════════════════════════════════════════════════════════
+const TAMSURUM_GOOGLE = 'tam_surum'
+
+g.post('/api/tamsurum/google', authUser, async (c) => {
+  const body = await bodyAl(c)
+  const user = c.get('user')
+  const tok = pyStr(body.token)
+  if (!tok) hata(400, 'eksik satın alma')
+  const at = await saErisimToken(c.env, 'androidpublisher')
+  if (!at) hata(503, 'doğrulama servisi hazır değil')
+  const r = await fetch(
+    `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${ANDROID_PKG}/purchases/products/${TAMSURUM_GOOGLE}/tokens/${encodeURIComponent(tok)}`,
+    { headers: { Authorization: 'Bearer ' + at } })
+  if (r.status !== 200) hata(400, 'satın alma doğrulanamadı')
+  const d = (await r.json()) as Record<string, unknown>
+  if (d.purchaseState !== 0) hata(400, 'satın alma tamamlanmadı')      // 0 = purchased (PENDING=2 → 400, istemci bekler)
+  const tid = d.orderId === undefined ? tok : pyStr(d.orderId)
+  const db = c.env.DB
+  const eski = await db.prepare('SELECT uid FROM iap_transactions WHERE tid = ?1').bind(tid).first<{ uid: string }>()
+  if (eski && eski.uid !== user) hata(409, 'bu satin alma baska hesaba ait')
+  await kullaniciGarantile(db, user)
+  const ts = simdi()
+  const islem = [db.prepare(
+    `UPDATE users SET prefs_json = json_set(COALESCE(prefs_json, '{}'), '$.tam_surum', json('true')), updated_at = ?1 WHERE uid = ?2`)
+    .bind(ts, user)]
+  if (!eski) islem.unshift(db.prepare('INSERT INTO iap_transactions (tid, uid, pid, ts, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4, ?4)')
+    .bind(tid, user, TAMSURUM_GOOGLE, ts))
+  await db.batch(islem)
+  if (!eski) {
+    const prof = await getUser(db, user)
+    const ad = pyTruthy(prof?.name) ? String(prof!.name) : user.slice(0, 10)
+    await adminq(c.env, `💰 Move Log Tam Sürüm (tek seferlik)\n${ad} · Android\nİşlem: ${tid}`)
+  }
+  return c.json({ ok: true, tam_surum: true, already: !!eski })
+})
+
 export default g

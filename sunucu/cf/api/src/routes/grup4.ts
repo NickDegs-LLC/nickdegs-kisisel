@@ -137,6 +137,7 @@ type ProfilSatir = {
   premium: number | null; admin: number | null
   video_hak: number | null; lang: string | null; video_uretilen: number | null
   created_at: number | null
+  tam_surum: number | string | null   // 13.12: json_extract(prefs_json,'$.tam_surum') → 1/0/null
 }
 
 /** main.py _profile_of (1389-1407) birebir — alan KÜMESİ aynen korunur.
@@ -153,7 +154,8 @@ async function ucretsizKesim(env: Env): Promise<number | null> {
 async function profilYukle(env: Env, uid: string): Promise<{ satir: ProfilSatir | null; profil: Record<string, unknown> }> {
   // 18.09: free_tactical kill-switch sorgusu kalkinca batch tek sorguya indi.
   const satir = await env.DB.prepare(
-    `SELECT name, handle, avatar_json, premium, admin, video_hak, lang, video_uretilen, created_at
+    `SELECT name, handle, avatar_json, premium, admin, video_hak, lang, video_uretilen, created_at,
+            json_extract(prefs_json, '$.tam_surum') AS tam_surum
        FROM users WHERE uid = ?1`).bind(uid).first<ProfilSatir>()
 
   // avatar: p.get('avatar') or {'type':'initials'} — Python'da boş obje de falsy
@@ -201,6 +203,10 @@ async function profilYukle(env: Env, uid: string): Promise<{ satir: ProfilSatir 
     hediye_hak: hediyeHak,
     arkadas_hediye_sinir: ARKADAS_HEDIYE_SINIR,
     ucretsiz_kesim: kesim,
+    // 13.12.2026 ANDROID TAM SÜRÜM: Play satın alması sunucuda doğrulandı (POST /api/tamsurum/google) → true.
+    // `created_at` (epoch sn): Android'de "eski kullanıcı" ölçütü = created_at < ucretsiz_kesim (iOS'ta AppTransaction tarihi).
+    tam_surum: Number(satir?.tam_surum) === 1 || satir?.tam_surum === 'true',
+    created_at: satir?.created_at ?? null,
   }
   return { satir, profil }
 }
